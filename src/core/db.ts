@@ -4,6 +4,10 @@ import type { FormatId, Rect } from './formats';
 
 export type CameraFacing = 'environment' | 'user';
 
+import type { BuiltinFrame } from './builtin-frames';
+
+export type PairLayout = 'repetir' | 'duas-poses' | 'unica' | 'juntar';
+
 export type LeadMode = 'off' | 'optional' | 'required';
 
 export interface LeadConfig {
@@ -47,6 +51,8 @@ export interface BoothEvent {
   lead?: LeadConfig;
   maxCopies?: number;
   liveFrame?: boolean;
+  builtin?: BuiltinFrame | null;
+  pairLayout?: PairLayout;
   createdAt: number;
   updatedAt: number;
 }

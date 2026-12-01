@@ -263,7 +263,7 @@
         eventName: ev.name,
         accent: ev.accent,
       });
-      const sheet = await exportSheet(unit, ev.format);
+      const sheet = await exportSheet(unit, ev.format, { single: ev.format === 'polaroid' && ev.pairLayout === 'unica' });
       const thumb = await thumbnail(unit);
       const s: BoothSession = {
         id: uid(),

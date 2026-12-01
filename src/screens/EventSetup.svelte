@@ -3,6 +3,7 @@
   import { app, back, go, newEventDraft, saveEvent, setActive, toast, home } from '../state.svelte';
   import { defaultLead, deleteEvent, type BoothEvent } from '../core/db';
   import { TOTEM } from '../target';
+  import { BUILTIN_STYLES, renderBuiltinFrame, todayLine, type BuiltinStyle } from '../core/builtin-frames';
   import { FILTERS } from '../core/compose';
   import { FORMATS, FORMAT_ORDER, defaultWindows, formatSize, formatPx, type FormatId } from '../core/formats';
   import { ACCENTS, accentVars, analyzeFrame, cropLeftHalf, halvesMatch } from '../core/util';
@@ -22,6 +23,15 @@
   if (!ev.lead) ev.lead = defaultLead();
   if (!ev.maxCopies) ev.maxCopies = 1;
   if (ev.liveFrame === undefined) ev.liveFrame = true;
+  if (!ev.pairLayout || (!TOTEM && (ev.pairLayout === 'duas-poses' || ev.pairLayout === 'juntar'))) ev.pairLayout = 'repetir';
+  const pairHint = $derived(
+    {
+      repetir: 'Uma foto, duas cópias iguais lado a lado. Corte no meio: uma para o convidado, outra para mural ou cliente.',
+      'duas-poses': 'O convidado tira duas fotos e cada metade da folha sai com uma pose diferente.',
+      unica: 'Uma polaroid grande por folha, em pé, com borda branca. Não precisa cortar.',
+      juntar: 'A folha só sai quando o próximo convidado tira a foto, e cada um leva sua metade. Se ninguém vier em 2 minutos, sai sozinha.',
+    }[ev.pairLayout ?? 'repetir']
+  );
 
   const spec = $derived(FORMATS[ev.format]);
   let report: Awaited<ReturnType<typeof analyzeFrame>> | null = $state(null);
@@ -80,12 +90,33 @@
     } catch {
       /* segue para a análise */
     }
+    ev.builtin = null;
     ev.frame = frame;
     ev.frameName = file.name;
     await analyze(frame);
   }
 
+  let building = $state(false);
+  async function applyBuiltin(style: BuiltinStyle, line = ev.builtin?.line ?? todayLine()) {
+    building = true;
+    try {
+      const n = FORMATS[ev.format].maxPoses === 1 || ev.format !== 'tirinha' ? 1 : Math.max(1, Math.min(poses, 4));
+      const out = await renderBuiltinFrame(ev.format, n, ev.name, { style, line });
+      ev.frame = out.blob;
+      ev.frameName = `Moldura pronta: ${BUILTIN_STYLES.find((s) => s.id === style)?.name ?? style}`;
+      ev.windows = out.windows;
+      ev.builtin = { style, line };
+      if (ev.format === 'tirinha') poses = out.windows.length;
+      report = null;
+    } catch {
+      toast('Não foi possível gerar a moldura pronta.', 'error');
+    } finally {
+      building = false;
+    }
+  }
+
   function removeFrame() {
+    ev.builtin = null;
     ev.frame = null;
     ev.frameName = null;
     report = null;
@@ -97,12 +128,17 @@
     ev.format = f;
     const max = FORMATS[f].maxPoses;
     poses = max === 1 ? 1 : poses < 2 ? 3 : Math.min(poses, max);
-    if (ev.frame) analyze(ev.frame);
+    if (ev.builtin) applyBuiltin(ev.builtin.style);
+    else if (ev.frame) analyze(ev.frame);
     else ev.windows = defaultWindows(f, poses);
   }
 
   function setPoses(n: number) {
     poses = n;
+    if (ev.builtin) {
+      applyBuiltin(ev.builtin.style);
+      return;
+    }
     ev.windows = defaultWindows(ev.format, n);
   }
 
@@ -115,6 +151,7 @@
     }
     saving = true;
     ev.name = ev.name.trim();
+    if (ev.builtin) await applyBuiltin(ev.builtin.style);
     await saveEvent(ev);
     saving = false;
     if (openBooth) {
@@ -217,7 +254,24 @@
           </div>
         </div>
 
-        {#if ev.frame && reportLine}
+        <div class="builtin">
+          <span class="muted small">Ou use uma moldura pronta, com o nome do evento</span>
+          <div class="builtin-row">
+            {#each BUILTIN_STYLES as st (st.id)}
+              <button class="builtin-btn" class:on={ev.builtin?.style === st.id} onclick={() => applyBuiltin(st.id)} disabled={building}>
+                <span class="sw" style="background:linear-gradient(135deg, {st.swatch[0]} 60%, {st.swatch[1]} 60%)"></span>{st.name}
+              </button>
+            {/each}
+          </div>
+          {#if ev.builtin}
+            <label class="builtin-line" transition:slide={{ duration: 160 }}>
+              <span class="muted small">Linha de baixo (data, local ou hashtag)</span>
+              <input class="input" value={ev.builtin.line} onchange={(e) => applyBuiltin(ev.builtin!.style, e.currentTarget.value.trim())} placeholder="Deixe vazio para não mostrar" />
+            </label>
+          {/if}
+        </div>
+
+        {#if ev.frame && !ev.builtin && reportLine}
           <div class="report {reportLine.tone}" transition:slide>
             <Icon name={reportLine.tone === 'ok' ? 'check' : 'alert'} size={20} stroke={2.2} />
             <div>
@@ -229,7 +283,7 @@
           </div>
         {/if}
 
-        {#if !ev.frame && spec.maxPoses > 1}
+        {#if (!ev.frame || (ev.builtin && ev.format === 'tirinha')) && spec.maxPoses > 1}
           <div class="poses">
             <span class="muted">Poses por sessão</span>
             <div class="stepper">
@@ -277,6 +331,17 @@
           <Toggle bind:checked={ev.autoSave} label="Salvar na galeria ao aprovar" hint="Cada folha aprovada vai para o álbum Cabine Mude" />
         </div>{/if}
       </div>
+
+      {#if ev.format === 'polaroid'}
+        <div class="group">
+          <h2 class="title-lg">Folha da polaroid</h2>
+          <div class="field">
+            <span>Como a folha 15x10 sai</span>
+            <Segmented label="Folha da polaroid" bind:value={ev.pairLayout} options={TOTEM ? [{ value: 'repetir', label: 'Repetir' }, { value: 'duas-poses', label: '2 poses' }, { value: 'unica', label: '1 por folha' }, { value: 'juntar', label: 'Juntar' }] : [{ value: 'repetir', label: 'Repetir' }, { value: 'unica', label: '1 por folha' }]} />
+            <p class="muted small">{pairHint}</p>
+          </div>
+        </div>
+      {/if}
 
       {#if ev.lead}
         <div class="group">
@@ -536,6 +601,42 @@
     text-underline-offset: 4px;
     font-size: 14px;
     min-height: 48px;
+  }
+  .builtin {
+    display: grid;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .builtin-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .builtin-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 0 16px 0 8px;
+    border-radius: 9999px;
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+    font-size: 15px;
+  }
+  .builtin-btn.on {
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+  .builtin-btn:disabled {
+    opacity: 0.6;
+  }
+  .sw {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .builtin-line {
+    display: grid;
+    gap: 8px;
   }
   .report {
     display: flex;

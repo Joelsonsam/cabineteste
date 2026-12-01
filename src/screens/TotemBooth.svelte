@@ -3,8 +3,8 @@
   import { fade } from 'svelte/transition';
   import { activeEvent, app, go, home, toast } from '../state.svelte';
   import { Camera, listCameras, preferExternal } from '../core/camera';
-  import { coverRect, exportSheet, renderUnit, thumbnail, FILTERS, type FilterId } from '../core/compose';
-  import { db, uid, type BoothSession, type Lead } from '../core/db';
+  import { coverRect, exportSheet, renderSheet, renderUnit, thumbnail, FILTERS, type FilterId } from '../core/compose';
+  import { db, uid, type BoothSession, type Lead, type PairLayout } from '../core/db';
   import { FORMATS } from '../core/formats';
   import { resolutionSize, rotateBitmap } from '../core/totem';
   import { shutter, tick } from '../core/sound';
@@ -23,7 +23,13 @@
 
   type Phase = 'attract' | 'lead' | 'live' | 'countdown' | 'review' | 'building' | 'done';
   let phase: Phase = $state('attract');
-  let photos: (ImageBitmap | null)[] = $state(ev.windows.map(() => null));
+  const layout: PairLayout = ev.format === 'polaroid' ? (ev.pairLayout ?? 'repetir') : 'repetir';
+  const twoPoses = layout === 'duas-poses';
+  const shotWins = twoPoses ? [ev.windows[0], ev.windows[0]] : ev.windows;
+  let photos: (ImageBitmap | null)[] = $state(shotWins.map(() => null));
+  let lastUnit: ImageBitmap | null = null;
+  let pending: { bmp: ImageBitmap; at: number; name: string } | null = $state(null);
+  let flushing = false;
   let current = $state(0);
   let count = $state(0);
   let flashPulse = $state(0);
@@ -34,7 +40,7 @@
   let session: BoothSession | null = $state(null);
   let doneUrl: string | null = $state(null);
   let printed = $state(false);
-  let printState: StationJobState | 'idle' = $state('idle');
+  let printState: StationJobState | 'idle' | 'espera' = $state('idle');
   let printAhead = $state(0);
   let pinOpen = $state(false);
   let copiesOpen = $state(false);
@@ -64,7 +70,7 @@
 
   let areaW = $state(0);
   let areaH = $state(0);
-  const win = $derived(ev.windows[current] ?? ev.windows[0]);
+  const win = $derived(shotWins[current] ?? shotWins[0]);
   const stage = $derived.by(() => {
     if (!areaW || !areaH || !win) return { w: 0, h: 0 };
     const ratio = overlay ? spec.unitPx[0] / spec.unitPx[1] : win.w / win.h;
@@ -84,15 +90,24 @@
   });
   let proofW = $state(0);
   let proofH = $state(0);
+  const proofAspect: [number, number] = twoPoses ? [spec.unitPx[0] * 2 + 48, spec.unitPx[1]] : spec.unitPx;
+  let doneAspect: [number, number] = $state(spec.unitPx);
+  const doneFit = $derived.by(() => {
+    const [w, h] = doneAspect;
+    const k = proofW && proofH ? Math.min(proofW / w, proofH / h) : 0;
+    return `width:${w * k}px;height:${h * k}px`;
+  });
   const proofFit = $derived.by(() => {
-    const [w, h] = spec.unitPx;
+    const [w, h] = proofAspect;
     const k = proofW && proofH ? Math.min(proofW / w, proofH / h) : 0;
     return `width:${w * k}px;height:${h * k}px`;
   });
   const canPrint = prefs.guestPrint;
   const printBusy = $derived(printState === 'enviando' || printState === 'fila' || printState === 'imprimindo');
   const printTitle = $derived(
-    printState === 'pronta'
+    printState === 'espera'
+      ? 'Sua foto entra na próxima impressão'
+      : printState === 'pronta'
       ? 'Retire sua foto na impressora'
       : printState === 'fila' && printAhead > 0
         ? `Na fila, ${printAhead} antes da sua`
@@ -133,6 +148,7 @@
     if (phase === 'lead' && idle > prefs.idleSeconds + 40) toAttract();
     if (phase === 'live' && cameraError && idle > 15) toAttract();
     if (phase === 'done' && idle > Math.min(25, prefs.idleSeconds)) toAttract();
+    if (pending && Date.now() - pending.at > 120000) flushPending();
   }
 
   onMount(() => {
@@ -165,6 +181,8 @@
     camera.stop();
     photos.forEach((p) => p?.close());
     frameBmp?.close();
+    if (pending) flushPending();
+    lastUnit?.close();
     if (frameUrl) URL.revokeObjectURL(frameUrl);
     if (doneUrl) URL.revokeObjectURL(doneUrl);
   });
@@ -173,7 +191,7 @@
 
   function resetPhotos() {
     photos.forEach((p) => p?.close());
-    photos = ev.windows.map(() => null);
+    photos = shotWins.map(() => null);
     current = 0;
   }
 
@@ -234,7 +252,7 @@
   }
 
   async function crop(bmp: ImageBitmap, index: number): Promise<ImageBitmap> {
-    const w = ev.windows[index];
+    const w = shotWins[index];
     const c = document.createElement('canvas');
     c.width = w.w;
     c.height = w.h;
@@ -297,9 +315,24 @@
     phase = 'building';
     await sleep(60);
     try {
-      const unit = renderUnit({ format: ev.format, windows: ev.windows, photos, frame: frameBmp, filter, eventName: ev.name, accent: ev.accent });
-      const sheet = await exportSheet(unit, ev.format);
-      const thumb = await thumbnail(unit, 900);
+      const unitOf = (ph: (ImageBitmap | null)[]) => renderUnit({ format: ev.format, windows: ev.windows, photos: ph, frame: frameBmp, filter, eventName: ev.name, accent: ev.accent });
+      const unit = unitOf(twoPoses ? [photos[0]] : photos);
+      let sheet: Blob;
+      let thumb: Blob;
+      if (twoPoses) {
+        const second = unitOf([photos[1]]);
+        sheet = await exportSheet(unit, ev.format, { second });
+        thumb = await thumbnail(renderSheet(unit, ev.format, { second }), 1100);
+        doneAspect = spec.sheetPx;
+      } else {
+        sheet = await exportSheet(unit, ev.format, { single: layout === 'unica' });
+        thumb = await thumbnail(unit, 900);
+        doneAspect = spec.unitPx;
+      }
+      if (layout === 'juntar') {
+        lastUnit?.close();
+        lastUnit = await createImageBitmap(unit as HTMLCanvasElement);
+      }
       const s: BoothSession = {
         id: uid(),
         eventId: ev.id,
@@ -328,8 +361,61 @@
     }
   }
 
+  async function flushPending() {
+    if (!pending || flushing) return;
+    const p = pending;
+    pending = null;
+    flushing = true;
+    try {
+      const sheet = await exportSheet(p.bmp, ev.format);
+      await printOut(sheet, ev.format, p.name);
+    } catch {
+      toast('A foto em espera não foi impressa. Confira a impressora.', 'error', 4000);
+    } finally {
+      p.bmp.close();
+      flushing = false;
+    }
+  }
+
+  async function printPaired() {
+    if (!session || !lastUnit) return;
+    printed = true;
+    if (!pending) {
+      pending = { bmp: lastUnit, at: Date.now(), name: name() };
+      lastUnit = null;
+      printState = 'espera';
+      session.prints += 1;
+      await db.sessions.update(session.id, { prints: session.prints });
+      return;
+    }
+    const first = pending;
+    pending = null;
+    printState = 'enviando';
+    try {
+      const sheet = await exportSheet(first.bmp, ev.format, { second: lastUnit });
+      await printOut(sheet, ev.format, name(), (s, pos) => {
+        printState = s;
+        printAhead = pos ?? 0;
+        touch();
+      });
+      printState = 'pronta';
+      session.prints += 1;
+      await db.sessions.update(session.id, { prints: session.prints });
+    } catch {
+      pending = first;
+      printed = false;
+      printState = 'erro';
+      return;
+    }
+    first.bmp.close();
+  }
+
   function askPrint() {
     if (!session || printed || !settled()) return;
+    if (layout === 'juntar') {
+      printPaired();
+      return;
+    }
     if (maxCopies > 1) {
       copies = 1;
       copiesOpen = true;
@@ -443,11 +529,11 @@
   {:else if phase === 'live' || phase === 'countdown'}
     <div class="capture">
       <div class="head">
-        {#if ev.windows.length > 1}
+        {#if shotWins.length > 1}
           <div class="bars">
-            {#each ev.windows as _, i (i)}<i class:done={!!photos[i]} class:now={phase === 'countdown' && i === current}></i>{/each}
+            {#each shotWins as _, i (i)}<i class:done={!!photos[i]} class:now={phase === 'countdown' && i === current}></i>{/each}
           </div>
-          <p>Pose {current + 1} de {ev.windows.length}</p>
+          <p>Pose {current + 1} de {shotWins.length}</p>
         {:else}
           <p>{firstName ? `${firstName}, ajuste-se no quadro` : 'Ajuste-se no quadro'}</p>
         {/if}
@@ -474,7 +560,7 @@
         {#if phase === 'live'}
           <button class="big ghost" onclick={leave}><Icon name="back" size={36} />Voltar</button>
           <button class="big accent grow" onclick={shoot} disabled={!cameraReady}>
-            <Icon name="camera" size={40} />{ev.windows.length > 1 ? 'Começar' : 'Tirar foto'}
+            <Icon name="camera" size={40} />{shotWins.length > 1 ? 'Começar' : 'Tirar foto'}
           </button>
         {:else}
           <p class="smile">Sorria!</p>
@@ -486,7 +572,15 @@
       <p class="title">{firstName ? `Ficou boa, ${firstName}?` : 'Ficou boa?'}</p>
       <div class="proof-wrap" bind:clientWidth={proofW} bind:clientHeight={proofH}>
         <div class="proof" style={proofFit}>
-          <UnitPreview class="proof-canvas" format={ev.format} windows={ev.windows} frame={ev.frame} {photos} {filter} eventName={ev.name} accent={ev.accent} resolution={0.5} numbers={false} />
+          {#if twoPoses}
+            <div class="pair">
+              {#each [0, 1] as i (i)}
+                <UnitPreview class="proof-canvas" format={ev.format} windows={ev.windows} frame={ev.frame} photos={[photos[i]]} {filter} eventName={ev.name} accent={ev.accent} resolution={0.4} numbers={false} />
+              {/each}
+            </div>
+          {:else}
+            <UnitPreview class="proof-canvas" format={ev.format} windows={ev.windows} frame={ev.frame} {photos} {filter} eventName={ev.name} accent={ev.accent} resolution={0.5} numbers={false} />
+          {/if}
         </div>
       </div>
       <div class="filters">
@@ -507,8 +601,9 @@
     <div class="done" in:fade={{ duration: 200 }}>
       <p class="title">{printTitle}</p>
       {#if printState === 'erro'}<p class="sub">A impressora não respondeu. Chame a equipe.</p>{/if}
+      {#if printState === 'espera'}<p class="sub calm">Ela sai na mesma folha da foto do próximo convidado. Se ninguém vier em 2 minutos, sai sozinha.</p>{/if}
       <div class="proof-wrap" bind:clientWidth={proofW} bind:clientHeight={proofH}>
-        {#if doneUrl}<img class="final" src={doneUrl} alt="Sua foto" style={proofFit} />{/if}
+        {#if doneUrl}<img class="final" src={doneUrl} alt="Sua foto" style={doneFit} />{/if}
       </div>
       <div class="actions">
         {#if canPrint}
@@ -547,6 +642,9 @@
     <div class="menu-scrim">
       <div class="menu">
         <p class="title">Operador</p>
+        {#if pending}
+          <button class="big accent" onclick={() => { menuOpen = false; flushPending(); }}><Icon name="print" size={32} />Imprimir foto em espera</button>
+        {/if}
         <button class="big ghost" onclick={() => operator('gallery')}><Icon name="gallery" size={32} />Galeria do evento</button>
         <button class="big ghost" onclick={() => operator('events')}><Icon name="layers" size={32} />Trocar de evento</button>
         <button class="big ghost" onclick={() => operator('settings')}><Icon name="settings" size={32} />Ajustes e diagnóstico</button>
@@ -824,6 +922,19 @@
   }
   .proof {
     box-shadow: 0 1em 2.5em rgba(0, 0, 0, 0.6);
+  }
+  .pair {
+    display: flex;
+    gap: 2.6%;
+    width: 100%;
+    height: 100%;
+  }
+  .pair :global(.proof-canvas) {
+    flex: 1;
+    min-width: 0;
+  }
+  .sub.calm {
+    color: #c9c9c9;
   }
   .proof :global(.proof-canvas) {
     width: 100%;

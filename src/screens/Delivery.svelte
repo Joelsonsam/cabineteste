@@ -28,8 +28,10 @@
   const spec = $derived(FORMATS[ev.format]);
   let areaW = $state(0);
   let areaH = $state(0);
+  let dims: [number, number] | null = $state(null);
+  const single = $derived(!!dims && spec.copies === 2 && dims[1] > dims[0] !== spec.sheetPx[1] > spec.sheetPx[0]);
   const fit = $derived.by(() => {
-    const [w, h] = spec.sheetPx;
+    const [w, h] = dims ?? spec.sheetPx;
     const k = areaW && areaH ? Math.min(areaW / w, areaH / h) : 0;
     return { w: w * k, h: h * k };
   });
@@ -46,15 +48,15 @@
   <div class="sheet-area">
     <div class="sheet-fit" bind:clientWidth={areaW} bind:clientHeight={areaH}>
     <figure class="sheet paper" style="width:{fit.w}px;height:{fit.h}px" in:fly={{ y: -40, duration: 600, opacity: 0, easing: (t) => 1 - Math.pow(1 - t, 5) }}>
-      <img src={url} alt="Folha pronta para impressão" />
-      {#if spec.copies === 2}
+      <img src={url} alt="Folha pronta para impressão" onload={(e) => (dims = [e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])} />
+      {#if spec.copies === 2 && !single}
         <span class="cut" aria-hidden="true"></span>
       {/if}
     </figure>
     </div>
     {#if guestName}<p class="guest">{guestName}</p>{/if}
     <p class="caption mono muted">
-      Folha {spec.sheetCm[0]} × {spec.sheetCm[1]} cm{spec.copies === 2 ? ', corte no meio' : ''}
+      {#if single}Folha {spec.sheetCm[1]} × {spec.sheetCm[0]} cm, uma por folha{:else}Folha {spec.sheetCm[0]} × {spec.sheetCm[1]} cm{spec.copies === 2 ? ', corte no meio' : ''}{/if}
     </p>
   </div>
 

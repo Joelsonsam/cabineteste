@@ -176,14 +176,33 @@ function fit(ctx: Ctx, text: string, max: number) {
   return t + '…';
 }
 
-export function renderSheet(unit: AnyCanvas, format: FormatId): AnyCanvas {
+export interface SheetOptions {
+  single?: boolean;
+  second?: AnyCanvas | ImageBitmap | null;
+}
+
+export function renderSheet(unit: AnyCanvas | ImageBitmap, format: FormatId, opts: SheetOptions = {}): AnyCanvas {
   const f = FORMATS[format];
-  if (f.copies === 1 && unit.width === f.sheetPx[0] && unit.height === f.sheetPx[1]) return unit;
+  if (f.copies === 2 && opts.single) {
+    const W = Math.min(f.sheetPx[0], f.sheetPx[1]);
+    const H = Math.max(f.sheetPx[0], f.sheetPx[1]);
+    const sheet = makeCanvas(W, H);
+    const ctx = sheet.getContext('2d') as Ctx;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, W, H);
+    const k = Math.min(W / unit.width, H / unit.height);
+    const w = Math.round(unit.width * k);
+    const h = Math.round(unit.height * k);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(unit, Math.round((W - w) / 2), Math.round((H - h) / 2), w, h);
+    return sheet;
+  }
+  if (f.copies === 1 && unit.width === f.sheetPx[0] && unit.height === f.sheetPx[1]) return unit as AnyCanvas;
   const sheet = makeCanvas(f.sheetPx[0], f.sheetPx[1]);
   const ctx = sheet.getContext('2d') as Ctx;
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, sheet.width, sheet.height);
-  for (const p of f.placements) ctx.drawImage(unit, p.x, p.y, f.unitPx[0], f.unitPx[1]);
+  f.placements.forEach((p, i) => ctx.drawImage(i === 1 && opts.second ? opts.second : unit, p.x, p.y, f.unitPx[0], f.unitPx[1]));
   return sheet;
 }
 
@@ -208,14 +227,20 @@ export async function withJpegDpi(blob: Blob, dpi = 300): Promise<Blob> {
   return new Blob([buf], { type: 'image/jpeg' });
 }
 
-export async function exportSheet(unit: AnyCanvas, format: FormatId): Promise<Blob> {
-  const sheet = renderSheet(unit, format);
+export async function exportSheet(unit: AnyCanvas | ImageBitmap, format: FormatId, opts: SheetOptions = {}): Promise<Blob> {
+  const sheet = renderSheet(unit, format, opts);
   return withJpegDpi(await canvasToBlob(sheet, 'image/jpeg', 0.95));
 }
 
 export async function printJob(sheet: Blob, format: FormatId): Promise<{ blob: Blob; widthCm: number; heightCm: number }> {
   const f = FORMATS[format];
-  if (!f.digital) return { blob: sheet, widthCm: f.sheetCm[0], heightCm: f.sheetCm[1] };
+  if (!f.digital) {
+    const probe = await createImageBitmap(sheet);
+    const portrait = probe.height > probe.width;
+    probe.close();
+    const [a, b] = f.sheetCm;
+    return portrait === b > a ? { blob: sheet, widthCm: a, heightCm: b } : { blob: sheet, widthCm: b, heightCm: a };
+  }
   const bmp = await createImageBitmap(sheet);
   const W = cmToPx(15);
   const H = cmToPx(10);
