@@ -37,6 +37,12 @@ namespace Cabine.Estacao
         readonly ListBox log = new ListBox();
         readonly Label footer = new Label();
         readonly Timer tick = new Timer();
+        readonly List<Control> lockables = new List<Control>();
+        readonly Button lockButton = new Button();
+        readonly Button pinButton = new Button();
+        readonly LinkLabel pinRemove = new LinkLabel();
+        bool locked;
+        DateTime unlockedAt = DateTime.Now;
         string lastError = "";
 
         public MainForm()
@@ -52,12 +58,19 @@ namespace Cabine.Estacao
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
             BuildUi();
+            locked = HasPin;
+            ApplyLock();
             LoadPrinters();
             UpdatePaper();
             StartServer();
 
             tick.Interval = 5000;
-            tick.Tick += (s, e) => { RefreshAddress(); RefreshStatus(); };
+            tick.Tick += (s, e) =>
+            {
+                RefreshAddress();
+                RefreshStatus();
+                if (HasPin && !locked && (DateTime.Now - unlockedAt).TotalMinutes >= 3) Lock();
+            };
             tick.Start();
         }
 
@@ -68,6 +81,17 @@ namespace Cabine.Estacao
             var sub = new Label { Text = "Recebe as fotos do totem e dos celulares pela rede e manda para a impressora.", ForeColor = Color.FromArgb(230, 222, 245), AutoSize = true, Location = new Point(26, 56) };
             header.Controls.Add(title);
             header.Controls.Add(sub);
+            lockButton.FlatStyle = FlatStyle.Flat;
+            lockButton.FlatAppearance.BorderColor = Color.FromArgb(200, 190, 225);
+            lockButton.ForeColor = Color.White;
+            lockButton.BackColor = Purple;
+            lockButton.AutoSize = true;
+            lockButton.Padding = new Padding(10, 2, 10, 2);
+            lockButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            lockButton.Cursor = Cursors.Hand;
+            lockButton.Click += (s, e) => { if (locked) Unlock(); else Lock(); };
+            header.Controls.Add(lockButton);
+            header.Resize += (s, e) => lockButton.Location = new Point(header.ClientSize.Width - lockButton.Width - 20, 18);
 
             var body = new TableLayoutPanel
             {
@@ -117,6 +141,7 @@ namespace Cabine.Estacao
             var reset = Button("Troquei o rolo");
             reset.Click += (s, e) => { settings.Remaining = settings.RollSize; settings.Save(); UpdatePaper(); Note("Contador de papel zerado: " + settings.RollSize + " folhas."); };
             paperRow.Controls.Add(reset);
+            lockables.Add(reset);
             paperRow.Controls.Add(new Label { Text = "Folhas por rolo", AutoSize = true, Margin = new Padding(16, 9, 6, 0), ForeColor = Muted });
             rollSize.Minimum = 10;
             rollSize.Maximum = 5000;
@@ -124,6 +149,7 @@ namespace Cabine.Estacao
             rollSize.Width = 80;
             rollSize.Margin = new Padding(0, 6, 0, 0);
             rollSize.ValueChanged += (s, e) => { settings.RollSize = (int)rollSize.Value; settings.Save(); UpdatePaper(); };
+            lockables.Add(rollSize);
             paperRow.Controls.Add(rollSize);
             body.Controls.Add(paperRow);
 
@@ -138,6 +164,7 @@ namespace Cabine.Estacao
                 RefreshStatus();
             };
             body.Controls.Add(paused);
+            lockables.Add(paused);
             var copiesRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
             keepCopies.Text = "Guardar uma cópia de cada foto impressa";
             keepCopies.AutoSize = true;
@@ -153,6 +180,34 @@ namespace Cabine.Estacao
             };
             copiesRow.Controls.Add(open);
             body.Controls.Add(copiesRow);
+            lockables.Add(keepCopies);
+
+            var pinRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
+            pinButton.FlatStyle = FlatStyle.Flat;
+            pinButton.FlatAppearance.BorderColor = Purple;
+            pinButton.ForeColor = Purple;
+            pinButton.BackColor = Color.White;
+            pinButton.AutoSize = true;
+            pinButton.Padding = new Padding(10, 3, 10, 3);
+            pinButton.Cursor = Cursors.Hand;
+            pinButton.Click += (s, e) => SetPin();
+            pinRow.Controls.Add(pinButton);
+            pinRemove.Text = "Remover PIN";
+            pinRemove.AutoSize = true;
+            pinRemove.LinkColor = Purple;
+            pinRemove.Margin = new Padding(12, 9, 0, 0);
+            pinRemove.LinkClicked += (s, e) =>
+            {
+                settings.PinHash = "";
+                settings.Save();
+                Note("PIN removido. A estação fica sempre desbloqueada.");
+                ApplyLock();
+            };
+            pinRow.Controls.Add(pinRemove);
+            pinRow.Controls.Add(new Label { Text = "Protege os ajustes e o fechamento da estação.", AutoSize = true, ForeColor = Muted, Margin = new Padding(12, 9, 0, 0) });
+            body.Controls.Add(pinRow);
+            lockables.Add(pinButton);
+            lockables.Add(pinRemove);
 
             body.Controls.Add(Caption("Histórico"));
             log.Dock = DockStyle.Fill;
@@ -199,7 +254,9 @@ namespace Cabine.Estacao
                 RefreshStatus();
             };
             panel.Controls.Add(combo, 0, 1);
+            lockables.Add(combo);
             var test = Button("Imprimir teste");
+            lockables.Add(test);
             test.Click += (s, e) => PrintTest(profile);
             panel.Controls.Add(test, 1, 1);
             return panel;
@@ -239,6 +296,53 @@ namespace Cabine.Estacao
             };
             b.FlatAppearance.BorderColor = Purple;
             return b;
+        }
+
+        bool HasPin => !string.IsNullOrEmpty(settings.PinHash);
+
+        void ApplyLock()
+        {
+            foreach (var c in lockables) c.Enabled = !locked;
+            pinButton.Text = HasPin ? "Trocar PIN" : "Definir PIN";
+            pinRemove.Visible = HasPin;
+            lockButton.Visible = HasPin;
+            lockButton.Text = locked ? "Desbloquear" : "Bloquear";
+            lockButton.Location = new Point(lockButton.Parent?.ClientSize.Width - lockButton.Width - 20 ?? 0, 18);
+        }
+
+        bool CheckPin(string title)
+        {
+            if (!HasPin) return true;
+            return PinDialog.Ask(this, title, "Digite o PIN do operador.", p => PinDialog.Hash(p) == settings.PinHash ? null : "PIN incorreto") != null;
+        }
+
+        void Unlock()
+        {
+            if (!CheckPin("Desbloquear a estação")) return;
+            locked = false;
+            unlockedAt = DateTime.Now;
+            ApplyLock();
+            Note("Estação desbloqueada. Ela volta a bloquear sozinha em 3 minutos.");
+        }
+
+        void Lock()
+        {
+            if (!HasPin) return;
+            locked = true;
+            ApplyLock();
+        }
+
+        void SetPin()
+        {
+            string pin = PinDialog.Ask(this, "PIN do operador", "Escolha um PIN de 4 a 8 números.", p => p.Length >= 4 ? null : "Use pelo menos 4 números");
+            if (pin == null) return;
+            string again = PinDialog.Ask(this, "PIN do operador", "Digite o mesmo PIN de novo.", p => p == pin ? null : "Os PINs não batem");
+            if (again == null) return;
+            settings.PinHash = PinDialog.Hash(pin);
+            settings.Save();
+            unlockedAt = DateTime.Now;
+            ApplyLock();
+            Note("PIN definido. A estação abre bloqueada e volta a bloquear sozinha em 3 minutos.");
         }
 
         void LoadPrinters()
@@ -382,6 +486,11 @@ namespace Cabine.Estacao
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            if (e.CloseReason == CloseReason.UserClosing && locked && !CheckPin("Fechar a estação"))
+            {
+                e.Cancel = true;
+                return;
+            }
             if (server != null && server.QueueLength > 0 && e.CloseReason == CloseReason.UserClosing)
             {
                 var r = MessageBox.Show("Ainda há " + server.QueueLength + " foto(s) na fila. Fechar mesmo assim?", "Estação de impressão", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);

@@ -14,6 +14,7 @@ namespace Cabine.Estacao
         public int Remaining = 700;
         public bool KeepCopies = true;
         public int PrintedTotal;
+        public string PinHash = "";
 
         static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CabineMude");
         static string FilePath => Path.Combine(Dir, "estacao.ini");
@@ -39,6 +40,7 @@ namespace Cabine.Estacao
                 if (map.TryGetValue("restantes", out var d) && int.TryParse(d, out var di)) s.Remaining = di;
                 if (map.TryGetValue("guardar_copias", out var f)) s.KeepCopies = f != "0";
                 if (map.TryGetValue("total", out var g) && int.TryParse(g, out var gi)) s.PrintedTotal = gi;
+                if (map.TryGetValue("pin", out var h)) s.PinHash = h;
             }
             catch { }
             return s;
@@ -57,6 +59,7 @@ namespace Cabine.Estacao
                     "restantes=" + Remaining.ToString(CultureInfo.InvariantCulture),
                     "guardar_copias=" + (KeepCopies ? "1" : "0"),
                     "total=" + PrintedTotal.ToString(CultureInfo.InvariantCulture),
+                    "pin=" + PinHash,
                 }, Encoding.UTF8);
             }
             catch { }
