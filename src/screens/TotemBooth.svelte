@@ -17,6 +17,7 @@
   import type { StationJobState } from '../core/station';
   import UnitPreview from '../ui/UnitPreview.svelte';
   import PinPad from '../ui/PinPad.svelte';
+  import TotemKeyboard from '../ui/TotemKeyboard.svelte';
   import Icon from '../ui/Icon.svelte';
 
   const ev = activeEvent()!;
@@ -259,6 +260,7 @@
     copies = 1;
     lead = emptyLead();
     leadErrors = {};
+    field = leadFields[0] ?? 'name';
     guest = null;
     if (doneUrl) URL.revokeObjectURL(doneUrl);
     doneUrl = null;
@@ -281,6 +283,38 @@
     await ensureCamera();
   }
 
+  type FieldKey = 'name' | 'phone' | 'email' | 'company';
+  const FIELD_LABEL: Record<FieldKey, string> = { name: 'Nome', phone: 'WhatsApp', email: 'E-mail', company: 'Empresa' };
+  const FIELD_MODE = { name: 'name', phone: 'tel', email: 'email', company: 'text' } as const;
+  const leadFields = (['name', 'phone', 'email', 'company'] as FieldKey[]).filter((k) => leadCfg?.[k]);
+  let field: FieldKey = $state(leadFields[0] ?? 'name');
+
+  function typeKey(k: string) {
+    const v = lead[field];
+    if (field === 'phone') {
+      lead.phone = formatPhone(v.replace(/\D/g, '') + k);
+    } else if (field === 'email') {
+      if ((k.startsWith('@') && v.includes('@')) || v.length + k.length > 80) return;
+      lead.email = v + k;
+    } else {
+      if (k === ' ' && (!v || v.endsWith(' '))) return;
+      if (v.length >= 60) return;
+      lead[field] = v + (!v || v.endsWith(' ') ? k.toUpperCase() : k);
+    }
+    if (leadErrors[field]) leadErrors = { ...leadErrors, [field]: undefined };
+  }
+
+  function eraseKey() {
+    if (field === 'phone') lead.phone = formatPhone(lead.phone.replace(/\D/g, '').slice(0, -1));
+    else lead[field] = lead[field].slice(0, -1);
+  }
+
+  function nextField() {
+    const i = leadFields.indexOf(field);
+    if (i < leadFields.length - 1) field = leadFields[i + 1];
+    else submitLead();
+  }
+
   function submitLead(skip = false) {
     if (!settled() || !leadCfg) return;
     if (skip || (leadCfg.mode === 'optional' && isBlank(lead))) {
@@ -290,9 +324,10 @@
     }
     const errs = validateLead(leadCfg, lead);
     leadErrors = errs;
+    const bad = leadFields.find((k) => errs[k]);
+    if (bad) field = bad;
     if (Object.keys(errs).length) return;
     guest = cleanLead(lead);
-    (document.activeElement as HTMLElement | null)?.blur();
     toCamera();
   }
 
@@ -542,40 +577,20 @@
       <p class="title">Antes da foto</p>
       <p class="lead-sub">{leadCfg.mode === 'required' ? 'Preencha seus dados para continuar.' : 'Se quiser, deixe seus dados. Dá para pular.'}</p>
       <div class="fields">
-        {#if leadCfg.name}
-          <label class="lf" class:bad={leadErrors.name}>
-            <span>Nome</span>
-            <input bind:value={lead.name} autocomplete="name" autocapitalize="words" enterkeyhint="next" />
-            {#if leadErrors.name}<em>{leadErrors.name}</em>{/if}
-          </label>
-        {/if}
-        {#if leadCfg.phone}
-          <label class="lf" class:bad={leadErrors.phone}>
-            <span>Telefone (WhatsApp)</span>
-            <input value={lead.phone} oninput={(e) => { lead.phone = formatPhone(e.currentTarget.value); e.currentTarget.value = lead.phone; }} type="tel" inputmode="tel" autocomplete="tel" enterkeyhint="next" />
-            {#if leadErrors.phone}<em>{leadErrors.phone}</em>{/if}
-          </label>
-        {/if}
-        {#if leadCfg.email}
-          <label class="lf" class:bad={leadErrors.email}>
-            <span>E-mail</span>
-            <input bind:value={lead.email} type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" enterkeyhint="next" />
-            {#if leadErrors.email}<em>{leadErrors.email}</em>{/if}
-          </label>
-        {/if}
-        {#if leadCfg.company}
-          <label class="lf" class:bad={leadErrors.company}>
-            <span>Empresa</span>
-            <input bind:value={lead.company} autocomplete="organization" enterkeyhint="done" />
-            {#if leadErrors.company}<em>{leadErrors.company}</em>{/if}
-          </label>
-        {/if}
+        {#each leadFields as k (k)}
+          <button type="button" class="lf" class:on={field === k} class:bad={leadErrors[k]} onclick={() => guardTap('field') && (field = k)}>
+            <span class="lf-label">{FIELD_LABEL[k]}</span>
+            <span class="lf-value">{lead[k]}{#if field === k}<i class="caret"></i>{/if}</span>
+          </button>
+          {#if leadErrors[k]}<em class="lf-err">{leadErrors[k]}</em>{/if}
+        {/each}
         <label class="consent" class:bad={leadErrors.consent}>
           <input type="checkbox" bind:checked={lead.consent} />
           <span class="box"><Icon name="check" size={28} stroke={3} /></span>
           <span class="consent-text">{leadCfg.consent}{#if leadErrors.consent}<em>{leadErrors.consent}</em>{/if}</span>
         </label>
       </div>
+      <TotemKeyboard mode={FIELD_MODE[field]} caps={(field === 'name' || field === 'company') && (!lead[field] || lead[field].endsWith(' '))} enterLabel={field === leadFields[leadFields.length - 1] ? 'Pronto' : 'Próximo'} onkey={typeKey} onback={eraseKey} onenter={nextField} />
       <div class="actions">
         {#if leadCfg.mode === 'optional'}
           <button type="button" class="big ghost" onclick={() => submitLead(true)}>Pular</button>
@@ -1203,54 +1218,73 @@
     left: 0;
     display: flex;
     flex-direction: column;
-    padding: 6vh 1.5em 0;
+    padding: 3vh 1.5em 14vh;
     overflow-y: auto;
   }
   .lead-sub {
-    margin-top: 0.4em;
+    margin-top: 0.3em;
     text-align: center;
     color: #a3a3a3;
     font-size: 1.1em;
   }
   .fields {
     display: grid;
-    grid-gap: 1.1em;
-    gap: 1.1em;
-    margin: 4vh 0 3vh;
+    grid-gap: 0.5em;
+    gap: 0.5em;
+    margin: 2.5vh 0 2vh;
   }
   .lf {
-    display: grid;
-    grid-gap: 0.4em;
-    gap: 0.4em;
-  }
-  .lf span {
-    color: #c9c9c9;
-    font-size: 1em;
-  }
-  .lf input {
+    display: flex;
+    align-items: center;
     width: 100%;
-    height: 3em;
+    min-height: 2.7em;
     padding: 0 0.8em;
     border-radius: 0.6em;
-    border: 2px solid #3a3a3a;
     background: #1d1d1d;
+    box-shadow: inset 0 0 0 2px #333;
+    font-size: 1.2em;
+    text-align: left;
+  }
+  .lf.on {
+    box-shadow: inset 0 0 0 2px var(--accent);
+    background: #222;
+  }
+  .lf.bad {
+    box-shadow: inset 0 0 0 2px #ff6a4a;
+  }
+  .lf-label {
+    flex: none;
+    width: 5.2em;
+    color: #9a9a9a;
+    font-size: 0.85em;
+  }
+  .lf-value {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     color: #fff;
-    font: inherit;
-    font-size: 1.35em;
-    outline: none;
   }
-  .lf input:focus {
-    border-color: var(--accent);
+  .caret {
+    display: inline-block;
+    width: 2px;
+    height: 1.1em;
+    margin-left: 1px;
+    vertical-align: -0.15em;
+    background: var(--accent);
+    animation: caret 1s steps(1) infinite;
   }
-  .lf em,
+  @keyframes caret {
+    50% { opacity: 0; }
+  }
+  .lf-err,
   .consent em {
     display: block;
+    margin-top: -0.2em;
     color: #ff8a6a;
     font-style: normal;
     font-size: 0.9em;
-  }
-  .lf.bad input {
-    border-color: #ff6a4a;
   }
   .consent {
     position: relative;
@@ -1295,7 +1329,7 @@
     border-color: #ff6a4a;
   }
   .lead .actions {
-    margin-bottom: 4vh;
+    margin-top: 2vh;
   }
   .copies-row {
     flex: none;
