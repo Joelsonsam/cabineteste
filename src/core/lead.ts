@@ -54,3 +54,21 @@ export function firstNameOf(lead: Lead | null | undefined) {
   const n = (lead?.name ?? '').trim().split(/\s+/)[0] ?? '';
   return n ? n.charAt(0).toLocaleUpperCase('pt-BR') + n.slice(1).toLocaleLowerCase('pt-BR') : '';
 }
+
+export function maskPhone(phone: string) {
+  const d = phone.replace(/\D/g, '');
+  if (d.length < 10) return '';
+  return `(${d.slice(0, 2)})\u00a0${d.slice(2, 3)}••••\u2011${d.slice(-4)}`;
+}
+
+export function maskEmail(email: string) {
+  const [user, host] = email.trim().split('@');
+  if (!user || !host) return '';
+  return `${user.slice(0, 2)}•••@${host}`;
+}
+
+export function whatsappLink(phone: string, text: string) {
+  const d = phone.replace(/\D/g, '');
+  if (d.length < 10) return '';
+  return `https://wa.me/55${d}?text=${encodeURIComponent(text)}`;
+}

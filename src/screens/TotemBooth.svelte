@@ -13,7 +13,7 @@
   import { printOut, usesStation } from '../core/printing';
   import { stationStatus } from '../core/station';
   import { guardTap, sessionCode } from '../core/util';
-  import { activeLeadConfig, cleanLead, emptyLead, firstNameOf, formatPhone, isBlank, validateLead, type LeadErrors } from '../core/lead';
+  import { activeLeadConfig, cleanLead, emptyLead, firstNameOf, formatPhone, isBlank, maskEmail, maskPhone, validateLead, type LeadErrors } from '../core/lead';
   import type { StationJobState } from '../core/station';
   import UnitPreview from '../ui/UnitPreview.svelte';
   import PinPad from '../ui/PinPad.svelte';
@@ -53,6 +53,13 @@
   let leadErrors: LeadErrors = $state({});
   let guest: Lead | null = $state(null);
   const firstName = $derived(firstNameOf(guest));
+  const sendTo = $derived.by(() => {
+    if (!ev.sendLater || !guest) return '';
+    const ph = leadCfg?.phone ? maskPhone(guest.phone) : '';
+    if (ph) return `Também vamos mandar sua foto no WhatsApp ${ph} depois do evento.`;
+    const em = leadCfg?.email ? maskEmail(guest.email) : '';
+    return em ? `Também vamos mandar sua foto no e-mail ${em} depois do evento.` : '';
+  });
   const overlay = !!(ev.liveFrame !== false && ev.frame && ev.windows.length === 1);
   const frameSrc = ev.frame && ev.windows.length === 1 ? URL.createObjectURL(ev.frame) : null;
   const frameUrl = overlay ? frameSrc : null;
@@ -758,6 +765,7 @@
     <div class="done" in:fade={{ duration: 200 }}>
       <p class="title">{printTitle}</p>
       {#if printState === 'erro' && session}<p class="sub err"><Icon name="alert" size={30} /><span>Sua foto está salva. Mostre o código <b>#{sessionCode(session.id)}</b> para a equipe.</span></p>{/if}
+      {#if sendTo && printState !== 'erro'}<p class="sub calm">{sendTo}</p>{/if}
       {#if printState === 'espera'}<p class="sub calm">Ela sai na mesma folha da foto do próximo convidado. Se ninguém vier em 2 minutos, sai sozinha.</p>{/if}
       <div class="proof-wrap" bind:clientWidth={proofW} bind:clientHeight={proofH}>
         {#if doneUrl}<img class="final" src={doneUrl} alt="Sua foto" style={doneFit} />{/if}

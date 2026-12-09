@@ -25,6 +25,7 @@
   if (ev.signature === undefined) ev.signature = !!ev.demo;
   if (ev.hashtag === undefined) ev.hashtag = '';
   if (ev.pickup === undefined) ev.pickup = '';
+  if (ev.sendLater === undefined) ev.sendLater = false;
   if (ev.liveFrame === undefined) ev.liveFrame = true;
   if (TOTEM && ev.countdown < 3) ev.countdown = 3;
   if (!ev.pairLayout || (!TOTEM && (ev.pairLayout === 'duas-poses' || ev.pairLayout === 'juntar'))) ev.pairLayout = 'repetir';
@@ -411,6 +412,11 @@
               <Toggle bind:checked={ev.lead.email} label="E-mail" />
               <Toggle bind:checked={ev.lead.company} label="Empresa" />
             </div>
+            {#if ev.lead.phone || ev.lead.email}
+              <div class="toggles" transition:slide={{ duration: 160 }}>
+                <Toggle bind:checked={ev.sendLater} label="A equipe envia a foto depois" hint="Avisa o convidado que a foto chega pelo WhatsApp ou e-mail do cadastro após o evento. Ligue só se alguém for enviar" />
+              </div>
+            {/if}
             <label class="field" transition:slide={{ duration: 160 }}>
               <span>Autorização de uso da foto (obrigatória)</span>
               <textarea class="input" rows="3" bind:value={ev.lead.consent}></textarea>

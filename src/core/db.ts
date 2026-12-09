@@ -68,6 +68,7 @@ export interface BoothEvent {
   logo?: Blob | null;
   hashtag?: string;
   pickup?: string;
+  sendLater?: boolean;
   signature?: boolean;
   demo?: boolean;
   createdAt: number;

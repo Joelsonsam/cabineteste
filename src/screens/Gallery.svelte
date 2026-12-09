@@ -6,6 +6,7 @@
   import { clearSessions, db, sessionsFor, type BoothSession } from '../core/db';
   import { FORMATS } from '../core/formats';
   import { fileStamp, formatBytes, slug, sessionCode } from '../core/util';
+  import { firstNameOf, whatsappLink } from '../core/lead';
   import { saveToGallery, shareFile } from '../platform';
   import { printOut, usesStation } from '../core/printing';
   import Icon from '../ui/Icon.svelte';
@@ -151,6 +152,47 @@
     }
   }
 
+  const reachable = $derived(leads.filter((s) => s.lead && (s.lead.phone.replace(/\D/g, '').length >= 10 || s.lead.email.includes('@'))));
+
+  async function exportSendPack() {
+    menu = false;
+    if (!reachable.length) return;
+    exporting = 0.01;
+    try {
+      const chunks: Uint8Array[] = [];
+      const zip = new Zip((err, chunk) => {
+        if (err) throw err;
+        chunks.push(chunk);
+      });
+      const esc = (v: string) => `"${(v ?? '').replace(/"/g, '""')}"`;
+      const rows = [['Nome', 'Telefone', 'E-mail', 'Arquivo', 'Link do WhatsApp', 'Código', 'Data']];
+      const list = [...reachable].reverse();
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i];
+        const l = s.lead!;
+        const file = `${String(i + 1).padStart(3, '0')}-${slug(l.name || 'convidado')}-${sessionCode(s.id)}.jpg`;
+        const first = firstNameOf(l);
+        const text = `${first ? `Olá, ${first}!` : 'Olá!'} Aqui está sua foto: ${ev.name}.`;
+        rows.push([l.name, l.phone, l.email, file, whatsappLink(l.phone, text), `#${sessionCode(s.id)}`, new Date(s.createdAt).toLocaleString('pt-BR')]);
+        const entry = new ZipPassThrough(`fotos/${file}`);
+        zip.add(entry);
+        entry.push(new Uint8Array(await s.sheet.arrayBuffer()), true);
+        exporting = (i + 1) / (list.length + 1);
+      }
+      const csv = new TextEncoder().encode('\ufeff' + rows.map((r) => r.map(esc).join(';')).join('\r\n'));
+      const sheet = new ZipPassThrough('envios.csv');
+      zip.add(sheet);
+      sheet.push(csv, true);
+      zip.end();
+      const blob = new Blob(chunks as BlobPart[], { type: 'application/zip' });
+      await shareFile(blob, `${slug(ev.name)}-envio-${fileStamp()}.zip`, `${ev.name}: ${list.length} fotos para enviar`);
+    } catch {
+      toast('O pacote para envio foi interrompido.', 'error');
+    } finally {
+      exporting = 0;
+    }
+  }
+
   async function clearAll() {
     menu = false;
     await clearSessions(ev.id);
@@ -236,6 +278,10 @@
       {#if leads.length}
         <button class="btn wide" onclick={exportLeads}><Icon name="share" size={20} />Exportar {leads.length} {leads.length === 1 ? 'cadastro' : 'cadastros'} (planilha)</button>
         <p class="muted small">Arquivo CSV que abre no Excel e no Google Planilhas.</p>
+      {/if}
+      {#if reachable.length}
+        <button class="btn wide" onclick={exportSendPack}><Icon name="share" size={20} />Pacote para envio ({reachable.length} {reachable.length === 1 ? 'foto' : 'fotos'})</button>
+        <p class="muted small">ZIP com as fotos de quem deixou WhatsApp ou e-mail, com o nome no arquivo, e a planilha envios.csv com o link do WhatsApp e a mensagem pronta.</p>
       {/if}
       <HoldButton onconfirm={clearAll} hint="Segure para limpar"><Icon name="trash" size={20} />Limpar galeria do evento</HoldButton>
     </div>
@@ -326,6 +372,10 @@
     background: var(--panel-solid);
     border-radius: var(--r-md) var(--r-md) 0 0;
     z-index: 21;
+  }
+  :global(.root.lite) .detail {
+    z-index: 31;
+    padding-bottom: calc(18vh + 16px);
   }
   .detail-head {
     display: flex;
