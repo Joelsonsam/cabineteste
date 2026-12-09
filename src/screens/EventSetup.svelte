@@ -23,6 +23,7 @@
   if (!ev.lead) ev.lead = defaultLead();
   if (!ev.maxCopies) ev.maxCopies = 1;
   if (ev.liveFrame === undefined) ev.liveFrame = true;
+  if (TOTEM && ev.countdown < 3) ev.countdown = 3;
   if (!ev.pairLayout || (!TOTEM && (ev.pairLayout === 'duas-poses' || ev.pairLayout === 'juntar'))) ev.pairLayout = 'repetir';
   const pairHint = $derived(
     {
@@ -303,8 +304,9 @@
         <h2 class="title-lg">Captura</h2>
         <div class="field">
           <span>Contagem antes de cada foto</span>
-          <Segmented label="Contagem" bind:value={ev.countdown} options={[{ value: 0, label: 'Sem' }, { value: 3, label: '3 s' }, { value: 5, label: '5 s' }, { value: 7, label: '7 s' }]} />
+          <Segmented label="Contagem" bind:value={ev.countdown} options={TOTEM ? [{ value: 3, label: '3 s' }, { value: 5, label: '5 s' }, { value: 7, label: '7 s' }] : [{ value: 0, label: 'Sem' }, { value: 3, label: '3 s' }, { value: 5, label: '5 s' }, { value: 7, label: '7 s' }]} />
         </div>
+        {#if !TOTEM}
         <div class="field">
           <span>Timer de grupo</span>
           <Segmented label="Timer de grupo" bind:value={ev.groupTimer} options={[{ value: 10, label: '10 s' }, { value: 15, label: '15 s' }, { value: 20, label: '20 s' }]} />
@@ -319,6 +321,9 @@
             <Toggle bind:checked={ev.mirrorPreview} label="Espelhar a prévia" hint="A foto impressa sai sempre sem espelho" />
           {/if}
         </div>
+        {:else}
+          <p class="muted small">Câmera, espelho e rotação do totem ficam em Ajustes &gt; Totem.</p>
+        {/if}
       </div>
 
       <div class="group">

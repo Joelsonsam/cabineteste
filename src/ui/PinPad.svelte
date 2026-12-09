@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { guardTap } from '../core/util';
   import { vibrate } from '../core/util';
 
   let { pin, onsuccess, oncancel }: { pin: string; onsuccess: () => void; oncancel: () => void } = $props();
@@ -38,9 +39,9 @@
         {#if k === ''}
           <span></span>
         {:else if k === '⌫'}
-          <button class="key ghost" aria-label="Apagar" onclick={() => (typed = typed.slice(0, -1))}>⌫</button>
+          <button class="key ghost" aria-label="Apagar" onclick={() => guardTap('pin-back') && (typed = typed.slice(0, -1))}>⌫</button>
         {:else}
-          <button class="key" onclick={() => press(k)}>{k}</button>
+          <button class="key" onclick={() => guardTap(`pin-${k}`) && press(k)}>{k}</button>
         {/if}
       {/each}
     </div>

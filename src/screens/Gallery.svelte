@@ -5,7 +5,7 @@
   import { activeEvent, back, toast } from '../state.svelte';
   import { clearSessions, db, sessionsFor, type BoothSession } from '../core/db';
   import { FORMATS } from '../core/formats';
-  import { fileStamp, formatBytes, slug } from '../core/util';
+  import { fileStamp, formatBytes, slug, sessionCode } from '../core/util';
   import { saveToGallery, shareFile } from '../platform';
   import { printOut, usesStation } from '../core/printing';
   import Icon from '../ui/Icon.svelte';
@@ -188,7 +188,7 @@
             <button class="cell" onclick={() => show(s)}>
               <img src={s.url} alt="Sessão das {time(s.createdAt)}" loading="lazy" />
               <span class="meta mono">
-                {time(s.createdAt)}
+                {time(s.createdAt)} <b>#{sessionCode(s.id)}</b>
                 {#if s.prints}<i><Icon name="print" size={16} stroke={2.2} />{s.prints}</i>{/if}
               </span>
             </button>
@@ -211,7 +211,7 @@
     <div class="backdrop" transition:fade={{ duration: 180 }} onclick={close}></div>
     <div class="detail bottom-sheet" transition:fly={{ y: 60, duration: 300 }}>
       <div class="detail-head">
-        <span><strong>{time(open.createdAt)}</strong> <span class="muted">{day(open.createdAt)}</span></span>
+        <span><strong>{time(open.createdAt)}</strong> <span class="muted">{day(open.createdAt)} · #{sessionCode(open.id)}</span></span>
         <button class="icon-btn" aria-label="Fechar" onclick={close}><Icon name="close" /></button>
       </div>
       <div class="detail-img">
@@ -279,6 +279,10 @@
   }
   .cell:active img {
     transform: scale(0.96);
+  }
+  .meta b {
+    font-weight: 500;
+    color: var(--text);
   }
   .meta {
     display: flex;

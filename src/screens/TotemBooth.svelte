@@ -10,7 +10,9 @@
   import { shutter, tick } from '../core/sound';
   import { fileStamp, slug, vibrate } from '../core/util';
   import { isNative, saveToGallery } from '../platform';
-  import { printOut } from '../core/printing';
+  import { printOut, usesStation } from '../core/printing';
+  import { stationStatus } from '../core/station';
+  import { guardTap, sessionCode } from '../core/util';
   import { activeLeadConfig, cleanLead, emptyLead, firstNameOf, formatPhone, isBlank, validateLead, type LeadErrors } from '../core/lead';
   import type { StationJobState } from '../core/station';
   import UnitPreview from '../ui/UnitPreview.svelte';
@@ -105,7 +107,9 @@
   const canPrint = prefs.guestPrint;
   const printBusy = $derived(printState === 'enviando' || printState === 'fila' || printState === 'imprimindo');
   const printTitle = $derived(
-    printState === 'espera'
+    printState === 'erro'
+      ? 'Não conseguimos imprimir'
+      : printState === 'espera'
       ? 'Sua foto entra na próxima impressão'
       : printState === 'pronta'
       ? 'Retire sua foto na impressora'
@@ -141,14 +145,22 @@
     lastTouch = Date.now();
   }
 
+  let idleLeft = $state(0);
+
+  function idleLimit() {
+    if (pinOpen || menuOpen || copiesOpen) return Infinity;
+    if (phase === 'live') return cameraError ? 30 : prefs.idleSeconds;
+    if (phase === 'review') return prefs.idleSeconds;
+    if (phase === 'lead') return prefs.idleSeconds + 40;
+    if (phase === 'done') return printState === 'erro' || printBusy ? Infinity : Math.max(20, Math.min(30, prefs.idleSeconds));
+    return Infinity;
+  }
+
   function checkIdle() {
-    const idle = (Date.now() - lastTouch) / 1000;
-    if (pinOpen || menuOpen) return;
-    if ((phase === 'live' || phase === 'review') && idle > prefs.idleSeconds) toAttract();
-    if (phase === 'lead' && idle > prefs.idleSeconds + 40) toAttract();
-    if (phase === 'live' && cameraError && idle > 15) toAttract();
-    if (phase === 'done' && idle > Math.min(25, prefs.idleSeconds)) toAttract();
     if (pending && Date.now() - pending.at > 120000) flushPending();
+    const left = idleLimit() - (Date.now() - lastTouch) / 1000;
+    idleLeft = left <= 10 && left > 0 ? Math.ceil(left) : 0;
+    if (left <= 0) toAttract();
   }
 
   onMount(() => {
@@ -457,6 +469,26 @@
     clearTimeout(holdTimer);
   }
 
+  let opStatus: { ok: boolean | null; text: string } = $state({ ok: null, text: 'Verificando impressora…' });
+  let opSessions = $state(0);
+
+  async function refreshOperator() {
+    opSessions = await db.sessions.where('eventId').equals(ev.id).count().catch(() => 0);
+    if (!usesStation()) {
+      opStatus = { ok: null, text: 'Impressão pelo Android (sem estação configurada)' };
+      return;
+    }
+    opStatus = { ok: null, text: 'Verificando a estação…' };
+    try {
+      const s = await stationStatus(app.station);
+      opStatus = s.pausada
+        ? { ok: false, text: 'Estação pausada' }
+        : { ok: true, text: `Estação ok · ${s.foto || 'impressora não escolhida'}${s.folhas >= 0 ? ` · ${s.folhas} folhas` : ''}${s.fila ? ` · ${s.fila} na fila` : ''}` };
+    } catch (e) {
+      opStatus = { ok: false, text: `Estação sem resposta: ${(e as Error).message}` };
+    }
+  }
+
   function operator(to: 'gallery' | 'settings' | 'events') {
     menuOpen = false;
     toAttract();
@@ -476,7 +508,7 @@
         <UnitPreview class="sample-canvas" format={ev.format} windows={ev.windows} frame={ev.frame} eventName={ev.name} accent={ev.accent} resolution={0.3} />
       </span>
       <span class="cta"><span class="dot"></span>Toque para tirar sua foto</span>
-      <span class="hint">{ev.windows.length === 1 ? 'Uma foto' : `${ev.windows.length} poses`}, {spec.name.toLowerCase()}</span>
+      <span class="hint">{shotWins.length === 1 ? 'Uma foto' : `${shotWins.length} poses`}, {spec.name.toLowerCase()}</span>
     </button>
   {:else if phase === 'lead' && leadCfg}
     <form class="lead" in:fade={{ duration: 180 }} onsubmit={(e) => { e.preventDefault(); submitLead(); }} novalidate>
@@ -531,7 +563,7 @@
       <div class="head">
         {#if shotWins.length > 1}
           <div class="bars">
-            {#each shotWins as _, i (i)}<i class:done={!!photos[i]} class:now={phase === 'countdown' && i === current}></i>{/each}
+            {#each shotWins as _, i (i)}<i class:shot={!!photos[i]} class:now={phase === 'countdown' && i === current}></i>{/each}
           </div>
           <p>Pose {current + 1} de {shotWins.length}</p>
         {:else}
@@ -546,9 +578,9 @@
           </div>
           {#if frameUrl}<img class="live-frame" src={frameUrl} alt="" />{/if}
           {#if cameraError}
-            <div class="msg"><Icon name="alert" size={48} /><p>A câmera não respondeu. Chame a equipe.</p><p class="detail">{cameraError}</p><button class="big ghost" onclick={startCamera}>Tentar de novo</button></div>
+            <div class="msg"><Icon name="alert" size={48} /><p>A câmera não respondeu. Chame a equipe.</p><button class="big ghost" onclick={startCamera}>Tentar de novo</button></div>
           {:else if !cameraReady}
-            <div class="msg"><span class="spinner"></span></div>
+            <div class="msg"><span class="spinner"></span><p class="calm-line">Ligando a câmera…</p></div>
           {/if}
           {#if phase === 'countdown' && count > 0}
             {#key count}<div class="count">{count}</div>{/key}
@@ -585,7 +617,7 @@
       </div>
       <div class="filters">
         {#each FILTERS as f (f.id)}
-          <button class:on={filter === f.id} onclick={() => (filter = f.id)} disabled={phase === 'building'}>{f.name}</button>
+          <button class:on={filter === f.id} onclick={() => guardTap('filter') && (filter = f.id)} disabled={phase === 'building'}>{f.name}</button>
         {/each}
       </div>
       <div class="actions">
@@ -600,7 +632,7 @@
   {:else if phase === 'done'}
     <div class="done" in:fade={{ duration: 200 }}>
       <p class="title">{printTitle}</p>
-      {#if printState === 'erro'}<p class="sub">A impressora não respondeu. Chame a equipe.</p>{/if}
+      {#if printState === 'erro' && session}<p class="sub err"><Icon name="alert" size={30} /><span>Sua foto está salva. Mostre o código <b>#{sessionCode(session.id)}</b> para a equipe.</span></p>{/if}
       {#if printState === 'espera'}<p class="sub calm">Ela sai na mesma folha da foto do próximo convidado. Se ninguém vier em 2 minutos, sai sozinha.</p>{/if}
       <div class="proof-wrap" bind:clientWidth={proofW} bind:clientHeight={proofH}>
         {#if doneUrl}<img class="final" src={doneUrl} alt="Sua foto" style={doneFit} />{/if}
@@ -623,25 +655,38 @@
       <div class="menu copies">
         <p class="title">Quantas cópias?</p>
         <div class="stepper">
-          <button class="step" onclick={() => (copies = Math.max(1, copies - 1))} disabled={copies <= 1} aria-label="Menos uma">−</button>
+          <button class="step" onclick={() => guardTap('copies') && (copies = Math.max(1, copies - 1))} disabled={copies <= 1} aria-label="Menos uma">−</button>
           <span class="num">{copies}</span>
-          <button class="step" onclick={() => (copies = Math.min(maxCopies, copies + 1))} disabled={copies >= maxCopies} aria-label="Mais uma">+</button>
+          <button class="step" onclick={() => guardTap('copies') && (copies = Math.min(maxCopies, copies + 1))} disabled={copies >= maxCopies} aria-label="Mais uma">+</button>
         </div>
         <p class="lead-sub">Até {maxCopies} por foto</p>
-        <button class="big accent" onclick={() => print(copies)}><Icon name="print" size={36} />Imprimir {copies} {copies === 1 ? 'cópia' : 'cópias'}</button>
+        <button class="big accent" onclick={() => guardTap('print') && print(copies)}><Icon name="print" size={36} />Imprimir {copies} {copies === 1 ? 'cópia' : 'cópias'}</button>
         <button class="big ghost" onclick={() => (copiesOpen = false)}>Voltar</button>
       </div>
     </div>
   {/if}
 
+  {#if idleLeft > 0 && phase !== 'countdown' && phase !== 'building' && phase !== 'attract'}
+    <button class="idle-warn" transition:fade={{ duration: 150 }} onclick={touch}>
+      <span class="iw-title">Ainda está aí?</span>
+      <span class="iw-sub">Voltando ao início em {idleLeft} s. Toque para continuar.</span>
+    </button>
+  {/if}
+
   {#if pinOpen}
-    <PinPad pin={prefs.pin} oncancel={() => (pinOpen = false)} onsuccess={() => { pinOpen = false; menuOpen = true; }} />
+    <PinPad pin={prefs.pin} oncancel={() => (pinOpen = false)} onsuccess={() => { pinOpen = false; menuOpen = true; refreshOperator(); }} />
   {/if}
 
   {#if menuOpen}
     <div class="menu-scrim">
       <div class="menu">
         <p class="title">Operador</p>
+        <div class="status">
+          <p><span class="led" class:ok={opStatus.ok} class:bad={opStatus.ok === false}></span>{opStatus.text}</p>
+          <p class="muted-line">{opSessions} {opSessions === 1 ? 'foto' : 'fotos'} neste evento{pending ? ' · 1 polaroid em espera' : ''}</p>
+          {#if cameraError}<p class="muted-line">Câmera: {cameraError}</p>{/if}
+          {#if phase !== 'attract'}<p class="warn-line">Um convidado está no meio da foto. Galeria, eventos e ajustes levam ele de volta ao início.</p>{/if}
+        </div>
         {#if pending}
           <button class="big accent" onclick={() => { menuOpen = false; flushPending(); }}><Icon name="print" size={32} />Imprimir foto em espera</button>
         {/if}
@@ -753,14 +798,13 @@
     right: 0;
     bottom: 5vh;
     text-align: center;
-    color: #6f6f6f;
+    color: #8f8f8f;
     font-size: 1.1em;
     pointer-events: none;
   }
-  .detail {
-    font-family: 'Geist Mono Variable', monospace;
-    font-size: 0.7em;
-    color: #8a8a8a;
+  .calm-line {
+    color: #b5b5b5;
+    font-size: 1.1em;
   }
   .head {
     display: grid;
@@ -782,7 +826,7 @@
     border-radius: 0.2em;
     background: rgba(255, 255, 255, 0.2);
   }
-  .bars i.done {
+  .bars i.shot {
     background: #f2f2f0;
   }
   .bars i.now {
@@ -912,6 +956,79 @@
     color: #ff8a6a;
     font-size: 1.1em;
   }
+  .sub.err {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    text-align: left;
+    gap: 0.5em;
+    color: #ffb8a6;
+    line-height: 1.4;
+  }
+  .sub.err b {
+    font-family: var(--mono);
+    font-weight: 500;
+    color: #fff;
+  }
+  .idle-warn {
+    position: absolute;
+    left: 1.5em;
+    right: 1.5em;
+    top: 38vh;
+    z-index: 48;
+    display: grid;
+    gap: 0.4em;
+    padding: 1.6em 1.4em;
+    border-radius: 1em;
+    background: #f2f2f0;
+    color: #121212;
+    text-align: center;
+    box-shadow: 0 1.2em 3em rgba(0, 0, 0, 0.5);
+  }
+  .iw-title {
+    font-size: 2em;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .iw-sub {
+    font-size: 1.15em;
+    color: #3d3d3d;
+  }
+  .status {
+    display: grid;
+    gap: 0.4em;
+    padding: 1em 1.1em;
+    border-radius: 0.8em;
+    background: #1d1d1d;
+    box-shadow: inset 0 0 0 1px #2e2e2e;
+    line-height: 1.4;
+  }
+  .status p {
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+  }
+  .led {
+    flex: none;
+    width: 0.7em;
+    height: 0.7em;
+    border-radius: 50%;
+    background: #6f6f6f;
+  }
+  .led.ok {
+    background: #34c27a;
+  }
+  .led.bad {
+    background: #ff6a4a;
+  }
+  .muted-line {
+    color: #a3a3a3;
+    font-size: 0.9em;
+  }
+  .warn-line {
+    color: #ffcf7a;
+    font-size: 0.9em;
+  }
   .proof-wrap {
     flex: none;
     height: 50vh;
@@ -994,7 +1111,7 @@
     z-index: 45;
     display: grid;
     place-items: center;
-    background: rgba(10, 10, 10, 0.92);
+    background: rgba(14, 14, 14, 0.985);
   }
   .menu {
     display: grid;

@@ -79,6 +79,19 @@ export const vibrate = (ms: number | number[]) => {
   }
 };
 
+const lastTap = new Map<string, number>();
+
+export function guardTap(key: string, ms = 250) {
+  const now = Date.now();
+  if (now - (lastTap.get(key) ?? 0) < ms) return false;
+  lastTap.set(key, now);
+  return true;
+}
+
+export function sessionCode(id: string) {
+  return id.replace(/[^a-z0-9]/gi, '').slice(-4).toUpperCase();
+}
+
 export async function halvesMatch(blob: Blob): Promise<boolean> {
   const bmp = await createImageBitmap(blob);
   const W = 64;
