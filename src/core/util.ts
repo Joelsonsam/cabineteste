@@ -16,13 +16,33 @@ function luminance([r, g, b]: [number, number, number]) {
   return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
 }
 
+const INK = '#17181C';
+
 export function onAccent(hex: string) {
-  return luminance(hexToRgb(hex)) > 0.36 ? '#17181C' : '#FFFFFF';
+  return luminance(hexToRgb(hex)) > 0.36 ? INK : '#FFFFFF';
+}
+
+export function contrast(a: string, b: string) {
+  const la = luminance(hexToRgb(a));
+  const lb = luminance(hexToRgb(b));
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+export function onAccentSmall(hex: string) {
+  if (contrast('#FFFFFF', hex) >= 4.5) return '#FFFFFF';
+  return contrast(INK, hex) >= contrast('#FFFFFF', hex) ? INK : '#FFFFFF';
+}
+
+export function mixHex(a: string, b: string, t: number) {
+  const x = hexToRgb(a);
+  const y = hexToRgb(b);
+  const c = x.map((v, i) => Math.round(v + (y[i] - v) * t));
+  return `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }
 
 export function accentVars(hex: string) {
   const [r, g, b] = hexToRgb(hex);
-  return `--accent:${hex};--accent-rgb:${r},${g},${b};--on-accent:${onAccent(hex)};`;
+  return `--accent:${hex};--accent-rgb:${r},${g},${b};--on-accent:${onAccentSmall(hex)};--on-accent-lg:${onAccent(hex)};`;
 }
 
 export async function blobToBitmap(blob: Blob): Promise<ImageBitmap> {

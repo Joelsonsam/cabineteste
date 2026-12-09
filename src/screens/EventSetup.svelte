@@ -22,6 +22,8 @@
   const isNew = !existing;
   if (!ev.lead) ev.lead = defaultLead();
   if (!ev.maxCopies) ev.maxCopies = 1;
+  if (ev.signature === undefined) ev.signature = !!ev.demo;
+  if (ev.hashtag === undefined) ev.hashtag = '';
   if (ev.liveFrame === undefined) ev.liveFrame = true;
   if (TOTEM && ev.countdown < 3) ev.countdown = 3;
   if (!ev.pairLayout || (!TOTEM && (ev.pairLayout === 'duas-poses' || ev.pairLayout === 'juntar'))) ev.pairLayout = 'repetir';
@@ -35,6 +37,27 @@
   );
 
   const spec = $derived(FORMATS[ev.format]);
+  let logoUrl: string | null = $state(null);
+  $effect(() => {
+    const blob = ev.logo;
+    if (!blob) {
+      logoUrl = null;
+      return;
+    }
+    const u = URL.createObjectURL(blob);
+    logoUrl = u;
+    return () => URL.revokeObjectURL(u);
+  });
+  function pickLogo(e: Event) {
+    const file = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (!file) return;
+    if (!/^image\/(png|svg\+xml|webp|jpeg)$/.test(file.type)) {
+      toast('Use um PNG, SVG ou WEBP com fundo transparente.', 'error');
+      return;
+    }
+    ev.logo = file;
+  }
+
   let report: Awaited<ReturnType<typeof analyzeFrame>> | null = $state(null);
   let analyzing = $state(false);
   let editing = $state(false);
@@ -336,6 +359,31 @@
           <Toggle bind:checked={ev.autoSave} label="Salvar na galeria ao aprovar" hint="Cada folha aprovada vai para o álbum Cabine Mude" />
         </div>{/if}
       </div>
+
+      {#if TOTEM}
+        <div class="group">
+          <h2 class="title-lg">Marca nas telas</h2>
+          <div class="field">
+            <span>Logo do evento</span>
+            <div class="logo-row">
+              <span class="logo-box">{#if logoUrl}<img src={logoUrl} alt="Logo do evento" />{:else}<Icon name="upload" size={22} />{/if}</span>
+              <label class="btn btn-ghost">
+                <input type="file" accept="image/png,image/svg+xml,image/webp" onchange={pickLogo} hidden />
+                {ev.logo ? 'Trocar logo' : 'Enviar logo'}
+              </label>
+              {#if ev.logo}<button class="btn btn-ghost" onclick={() => (ev.logo = null)}>Remover</button>{/if}
+            </div>
+            <p class="muted small">Aparece no topo da tela inicial do totem. PNG ou SVG com fundo transparente.</p>
+          </div>
+          <label class="field">
+            <span>Hashtag ou frase curta</span>
+            <input class="input" bind:value={ev.hashtag} placeholder="Ex.: #NatalDeLuz" maxlength="32" enterkeyhint="done" />
+          </label>
+          <div class="toggles">
+            <Toggle bind:checked={ev.signature} label="Assinatura Mude!" hint={'Mostra "Uma experiência Mude!" no rodapé das telas do convidado'} />
+          </div>
+        </div>
+      {/if}
 
       {#if ev.format === 'polaroid'}
         <div class="group">
@@ -700,6 +748,27 @@
     gap: 24px;
     padding-top: 32px;
     border-top: 1px dashed var(--line-strong);
+  }
+  .logo-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .logo-box {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 72px;
+    height: 56px;
+    border-radius: var(--r-xs);
+    background: #2a2a2a;
+    color: var(--muted);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
+  .logo-box img {
+    max-width: 60px;
+    max-height: 44px;
+    object-fit: contain;
   }
   .toggles {
     display: grid;

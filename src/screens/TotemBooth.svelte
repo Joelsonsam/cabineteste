@@ -8,7 +8,7 @@
   import { FORMATS } from '../core/formats';
   import { resolutionSize, rotateBitmap } from '../core/totem';
   import { shutter, tick } from '../core/sound';
-  import { fileStamp, slug, vibrate } from '../core/util';
+  import { fileStamp, mixHex, slug, vibrate } from '../core/util';
   import { isNative, saveToGallery } from '../platform';
   import { printOut, usesStation } from '../core/printing';
   import { stationStatus } from '../core/station';
@@ -54,7 +54,18 @@
   let guest: Lead | null = $state(null);
   const firstName = $derived(firstNameOf(guest));
   const overlay = !!(ev.liveFrame !== false && ev.frame && ev.windows.length === 1);
-  const frameUrl = overlay && ev.frame ? URL.createObjectURL(ev.frame) : null;
+  const frameSrc = ev.frame && ev.windows.length === 1 ? URL.createObjectURL(ev.frame) : null;
+  const frameUrl = overlay ? frameSrc : null;
+  const logoUrl = ev.logo ? URL.createObjectURL(ev.logo) : null;
+  const hashtag = (ev.hashtag ?? '').trim();
+  const signed = !!(ev.signature || ev.demo);
+  const deep = mixHex(ev.accent, '#121212', 0.74);
+  const mirrorLive = prefs.attractLive && ev.windows.length === 1;
+  let attractVideo: HTMLVideoElement | null = $state(null);
+  let attractOn = $state(false);
+  let attractFail = $state(false);
+  let sampleH = $state(0);
+  let attractW = $state(0);
   let menuOpen = $state(false);
 
   let video: HTMLVideoElement;
@@ -85,10 +96,24 @@
     return { x: win.x * kx, y: win.y * ky, w: win.w * kx, h: win.h * ky };
   });
   const swap = prefs.rotation === 90 || prefs.rotation === 270;
-  const videoStyle = $derived.by(() => {
-    const w = swap ? box.h : box.w;
-    const h = swap ? box.w : box.h;
-    return `width:${w}px;height:${h}px;left:${(box.w - w) / 2}px;top:${(box.h - h) / 2}px;transform:${prefs.mirror ? 'scaleX(-1) ' : ''}rotate(${prefs.rotation}deg)`;
+  function vstyle(bw: number, bh: number) {
+    const w = swap ? bh : bw;
+    const h = swap ? bw : bh;
+    return `width:${w}px;height:${h}px;left:${(bw - w) / 2}px;top:${(bh - h) / 2}px;transform:${prefs.mirror ? 'scaleX(-1) ' : ''}rotate(${prefs.rotation}deg)`;
+  }
+  const videoStyle = $derived(vstyle(box.w, box.h));
+  const mirror = $derived.by(() => {
+    const [uw, uh] = spec.unitPx;
+    let h = sampleH;
+    let w = (h * uw) / uh;
+    const maxW = attractW * 0.84;
+    if (maxW && w > maxW) {
+      w = maxW;
+      h = (w * uh) / uw;
+    }
+    const w0 = ev.windows[0];
+    const win = w0 ? { x: (w0.x / uw) * w, y: (w0.y / uh) * h, w: (w0.w / uw) * w, h: (w0.h / uh) * h } : { x: 0, y: 0, w, h };
+    return { w, h, win };
   });
   let proofW = $state(0);
   let proofH = $state(0);
@@ -160,16 +185,34 @@
     await startCamera();
   }
 
+  async function wakeAttract() {
+    if (!mirrorLive || phase !== 'attract') return;
+    await nextTick();
+    const el = attractVideo;
+    if (!el) return;
+    try {
+      if (!(camera.live && (await camera.attach(el)))) await openCamera(el);
+      attractOn = phase === 'attract';
+      attractFail = false;
+    } catch {
+      attractFail = true;
+    }
+  }
+
+  async function openCamera(el: HTMLVideoElement) {
+    let deviceId = prefs.cameraId;
+    if (!deviceId) {
+      const pick = preferExternal(await listCameras());
+      deviceId = pick?.deviceId || null;
+    }
+    await camera.start('user', el, { deviceId, ...resolutionSize(prefs.resolution) });
+  }
+
   async function startCamera() {
     cameraReady = false;
     cameraError = null;
     try {
-      let deviceId = prefs.cameraId;
-      if (!deviceId) {
-        const pick = preferExternal(await listCameras());
-        deviceId = pick?.deviceId || null;
-      }
-      await camera.start('user', video, { deviceId, ...resolutionSize(prefs.resolution) });
+      await openCamera(video);
       cameraReady = true;
     } catch (e) {
       cameraError = (e as Error).message;
@@ -193,7 +236,7 @@
 
   function checkIdle() {
     if (pending && Date.now() - pending.at > 120000) flushPending();
-    if (phase === 'attract' && camera.live && Date.now() - phaseAt > COOL_MS) camera.stop();
+    if (!mirrorLive && phase === 'attract' && camera.live && Date.now() - phaseAt > COOL_MS) camera.stop();
     const left = idleLimit() - (Date.now() - lastTouch) / 1000;
     idleLeft = left <= 10 && left > 0 ? Math.ceil(left) : 0;
     if (left <= 0) toAttract();
@@ -204,6 +247,7 @@
     window.addEventListener('pointerdown', touch, true);
     window.addEventListener('keydown', touch, true);
     idleTimer = window.setInterval(checkIdle, 1000);
+    wakeAttract();
     const onBack = (e: Event) => e.preventDefault();
     window.addEventListener('cabine:back', onBack);
     const vis = () => {
@@ -211,7 +255,10 @@
         token.cancelled = true;
         camera.stop();
         cameraReady = false;
+        attractOn = false;
         if (phase !== 'done' && phase !== 'building') toAttract();
+      } else if (phase === 'attract') {
+        wakeAttract();
       }
     };
     document.addEventListener('visibilitychange', vis);
@@ -231,7 +278,8 @@
     frameBmp?.close();
     if (pending) flushPending();
     lastUnit?.close();
-    if (frameUrl) URL.revokeObjectURL(frameUrl);
+    if (frameSrc) URL.revokeObjectURL(frameSrc);
+    if (logoUrl) URL.revokeObjectURL(logoUrl);
     if (doneUrl) URL.revokeObjectURL(doneUrl);
   });
 
@@ -265,11 +313,13 @@
     if (doneUrl) URL.revokeObjectURL(doneUrl);
     doneUrl = null;
     phase = 'attract';
+    wakeAttract();
   }
 
   async function begin() {
     if (!settled()) return;
     touch();
+    attractOn = false;
     if (leadCfg) {
       phase = 'lead';
       return;
@@ -559,18 +609,31 @@
   }
 </script>
 
-<section class="totem force-dark" style="--frame-ratio:{spec.unitPx[0] / spec.unitPx[1]}">
+<section class="totem force-dark" style="--frame-ratio:{spec.unitPx[0] / spec.unitPx[1]};--deep:{deep}">
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="corner" onpointerdown={cornerDown} onpointerup={cornerUp} onpointerleave={cornerUp} onpointercancel={cornerUp}></div>
 
   {#if phase === 'attract'}
-    <button class="attract" onclick={begin} in:fade={{ duration: 200 }}>
-      <span class="event-name">{ev.name}</span>
+    <button class="attract" onclick={begin} in:fade={{ duration: 200 }} bind:clientWidth={attractW}>
+      <span class="brand">
+        {#if logoUrl}<img class="logo" src={logoUrl} alt={ev.name} />{:else}<span class="event-name">{ev.name}</span>{/if}
+      </span>
       <span class="sample">
-        <UnitPreview class="sample-canvas" format={ev.format} windows={ev.windows} frame={ev.frame} eventName={ev.name} accent={ev.accent} resolution={0.3} />
+        {#if mirrorLive && !attractFail}
+          <span class="sample-in" bind:clientHeight={sampleH}></span>
+          <span class="mirror" class:bare={!frameSrc} style="width:{mirror.w}px;height:{mirror.h}px">
+            <span class="mirror-win" class:on={attractOn} style="left:{mirror.win.x}px;top:{mirror.win.y}px;width:{mirror.win.w}px;height:{mirror.win.h}px">
+              <!-- svelte-ignore a11y_media_has_caption -->
+              <video bind:this={attractVideo} style={vstyle(mirror.win.w, mirror.win.h)} playsinline muted autoplay></video>
+            </span>
+            {#if frameSrc}<img class="live-frame" src={frameSrc} alt="" />{/if}
+          </span>
+        {:else}
+          <UnitPreview class="sample-canvas" format={ev.format} windows={ev.windows} frame={ev.frame} eventName={ev.name} accent={ev.accent} resolution={0.3} numbers={false} />
+        {/if}
       </span>
       <span class="cta"><span class="dot"></span>Toque para tirar sua foto</span>
-      <span class="hint">{shotWins.length === 1 ? 'Uma foto' : `${shotWins.length} poses`}, {spec.name.toLowerCase()}</span>
+      <span class="hint">{hashtag || (shotWins.length === 1 ? 'Sua foto em segundos' : `${shotWins.length} poses em segundos`)}</span>
     </button>
   {:else if phase === 'lead' && leadCfg}
     <form class="lead" in:fade={{ duration: 180 }} onsubmit={(e) => { e.preventDefault(); submitLead(); }} novalidate>
@@ -711,7 +774,10 @@
     </div>
   {/if}
 
-  {#if phase !== 'attract'}<p class="foot">{ev.name}</p>{/if}
+  <div class="foot">
+    {#if phase !== 'attract'}<p class="foot-main">{hashtag || ev.name}</p>{/if}
+    {#if signed}<p class="sign">Uma experiência <b>Mude!</b></p>{/if}
+  </div>
 
   {#if idleLeft > 0 && phase !== 'countdown' && phase !== 'building' && phase !== 'attract'}
     <button class="idle-warn" transition:fade={{ duration: 150 }} onclick={touch}>
@@ -748,14 +814,27 @@
 
 <style>
   .totem {
+    --t-bg: #121212;
+    --t-raised: #1d1d1d;
+    --t-text: #f2f2f0;
+    --t-soft: #c9c9c9;
+    --t-muted: #a8a8a8;
+    --t-faint: #8f8f8f;
+    --t-idle: #6f6f6f;
+    --t-danger: #ff5c6c;
+    --t-danger-text: #ffa3ad;
+    --t-warn: #ffcf7a;
+    --t-ok: #34c27a;
+    --t-mude: #ff5e1f;
+    --on-accent: var(--on-accent-lg);
     position: absolute;
     top: 0;
     right: 0;
     bottom: 0;
     left: 0;
     overflow: hidden;
-    background: #121212;
-    color: #f2f2f0;
+    background: var(--t-bg);
+    color: var(--t-text);
     font-size: 16px;
     font-size: calc(10px + 1.4vw);
   }
@@ -780,7 +859,18 @@
     align-items: center;
     padding: 4vh 2em 0;
     text-align: center;
-    background: radial-gradient(ellipse at 50% 45%, rgba(var(--accent-rgb), 0.28), transparent 65%), #121212;
+    background: radial-gradient(ellipse at 50% 42%, rgba(var(--accent-rgb), 0.3), transparent 62%), linear-gradient(180deg, var(--deep) 0%, var(--t-bg) 72%);
+  }
+  .brand {
+    display: grid;
+    place-items: center;
+    min-height: 4.5em;
+  }
+  .logo {
+    display: block;
+    max-width: 62vw;
+    max-height: 9vh;
+    object-fit: contain;
   }
   .event-name {
     font-size: 2em;
@@ -789,9 +879,40 @@
     line-height: 1.1;
   }
   .sample {
-    display: block;
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
     height: 100%;
     padding: 2.5vh 0;
+  }
+  .sample-in {
+    position: absolute;
+    top: 2.5vh;
+    bottom: 2.5vh;
+    left: 0;
+    width: 1px;
+    pointer-events: none;
+  }
+  .mirror {
+    position: relative;
+    display: block;
+    box-shadow: 0 1.5em 3em rgba(0, 0, 0, 0.6);
+  }
+  .mirror.bare {
+    background: var(--t-text);
+  }
+  .mirror-win {
+    position: absolute;
+    overflow: hidden;
+    background: #000;
+  }
+  .mirror-win video {
+    opacity: 0;
+    transition: opacity 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .mirror-win.on video {
+    opacity: 1;
   }
   .sample :global(.sample-canvas) {
     height: 100%;
@@ -825,7 +946,7 @@
   }
   .hint {
     margin-top: 1em;
-    color: #9a9a9a;
+    color: var(--t-muted);
   }
   .capture,
   .review,
@@ -843,14 +964,29 @@
     position: absolute;
     left: 0;
     right: 0;
-    bottom: 5vh;
+    bottom: 4.5vh;
+    display: grid;
+    justify-items: center;
+    grid-gap: 0.5em;
+    gap: 0.5em;
     text-align: center;
-    color: #8f8f8f;
-    font-size: 1.1em;
     pointer-events: none;
   }
+  .foot-main {
+    color: var(--t-faint);
+    font-size: 1.1em;
+  }
+  .sign {
+    color: var(--t-muted);
+    font-size: 0.95em;
+    letter-spacing: 0.01em;
+  }
+  .sign b {
+    color: var(--t-mude);
+    font-weight: 700;
+  }
   .calm-line {
-    color: #b5b5b5;
+    color: var(--t-muted);
     font-size: 1.1em;
   }
   .head {
@@ -896,7 +1032,7 @@
   .mini {
     position: relative;
     height: 4.6em;
-    background: #f2f2f0;
+    background: var(--t-text);
     border-radius: 0.15em;
     box-shadow: 0 0.3em 0.8em rgba(0, 0, 0, 0.5);
   }
@@ -1026,7 +1162,7 @@
   .sub {
     margin-top: 0.4em;
     text-align: center;
-    color: #ff8a6a;
+    color: var(--t-danger-text);
     font-size: 1.1em;
   }
   .sub.err {
@@ -1035,7 +1171,7 @@
     justify-content: center;
     text-align: left;
     gap: 0.5em;
-    color: #ffb8a6;
+    color: var(--t-danger-text);
     line-height: 1.4;
   }
   .sub.err b {
@@ -1053,8 +1189,8 @@
     gap: 0.4em;
     padding: 1.6em 1.4em;
     border-radius: 1em;
-    background: #f2f2f0;
-    color: #121212;
+    background: var(--t-text);
+    color: var(--t-bg);
     text-align: center;
     box-shadow: 0 1.2em 3em rgba(0, 0, 0, 0.5);
   }
@@ -1072,7 +1208,7 @@
     gap: 0.4em;
     padding: 1em 1.1em;
     border-radius: 0.8em;
-    background: #1d1d1d;
+    background: var(--t-raised);
     box-shadow: inset 0 0 0 1px #2e2e2e;
     line-height: 1.4;
   }
@@ -1086,20 +1222,20 @@
     width: 0.7em;
     height: 0.7em;
     border-radius: 50%;
-    background: #6f6f6f;
+    background: var(--t-idle);
   }
   .led.ok {
-    background: #34c27a;
+    background: var(--t-ok);
   }
   .led.bad {
-    background: #ff6a4a;
+    background: var(--t-danger);
   }
   .muted-line {
-    color: #a3a3a3;
+    color: var(--t-muted);
     font-size: 0.9em;
   }
   .warn-line {
-    color: #ffcf7a;
+    color: var(--t-warn);
     font-size: 0.9em;
   }
   .proof-wrap {
@@ -1124,7 +1260,7 @@
     min-width: 0;
   }
   .sub.calm {
-    color: #c9c9c9;
+    color: var(--t-soft);
   }
   .proof :global(.proof-canvas) {
     width: 100%;
@@ -1146,10 +1282,10 @@
     border-radius: 9999px;
     font-size: 1.1em;
     box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.2);
-    color: #c9c9c9;
+    color: var(--t-soft);
   }
   .filters button.on {
-    background: #f2f2f0;
+    background: var(--t-text);
     color: #262626;
     box-shadow: none;
   }
@@ -1224,7 +1360,7 @@
   .lead-sub {
     margin-top: 0.3em;
     text-align: center;
-    color: #a3a3a3;
+    color: var(--t-muted);
     font-size: 1.1em;
   }
   .fields {
@@ -1240,7 +1376,7 @@
     min-height: 2.7em;
     padding: 0 0.8em;
     border-radius: 0.6em;
-    background: #1d1d1d;
+    background: var(--t-raised);
     box-shadow: inset 0 0 0 2px #333;
     font-size: 1.2em;
     text-align: left;
@@ -1250,12 +1386,12 @@
     background: #222;
   }
   .lf.bad {
-    box-shadow: inset 0 0 0 2px #ff6a4a;
+    box-shadow: inset 0 0 0 2px var(--t-danger);
   }
   .lf-label {
     flex: none;
     width: 5.2em;
-    color: #9a9a9a;
+    color: var(--t-muted);
     font-size: 0.85em;
   }
   .lf-value {
@@ -1282,7 +1418,7 @@
   .consent em {
     display: block;
     margin-top: -0.2em;
-    color: #ff8a6a;
+    color: var(--t-danger-text);
     font-style: normal;
     font-size: 0.9em;
   }
@@ -1292,7 +1428,7 @@
     align-items: flex-start;
     gap: 0.8em;
     padding-top: 0.4em;
-    color: #c9c9c9;
+    color: var(--t-soft);
     font-size: 1em;
     line-height: 1.4;
   }
@@ -1326,7 +1462,7 @@
     outline-offset: 2px;
   }
   .consent.bad .box {
-    border-color: #ff6a4a;
+    border-color: var(--t-danger);
   }
   .lead .actions {
     margin-top: 2vh;
@@ -1341,11 +1477,11 @@
   }
   .cr-label {
     margin-right: 1em;
-    color: #c9c9c9;
+    color: var(--t-soft);
   }
   .cr-max {
     margin-left: 1em;
-    color: #8f8f8f;
+    color: var(--t-faint);
     font-size: 0.85em;
   }
   .step {

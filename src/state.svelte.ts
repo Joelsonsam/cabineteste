@@ -1,6 +1,7 @@
 import { db, defaultLead, getSetting, setSetting, uid, type BoothEvent } from './core/db';
 import { DEFAULT_FORMAT, defaultWindows } from './core/formats';
 import { setSound } from './core/sound';
+import { renderBuiltinFrame, todayLine } from './core/builtin-frames';
 import { loadTotemPrefs, saveTotemPrefs, TOTEM_DEFAULTS, type TotemPrefs } from './core/totem';
 
 export type Route =
@@ -120,9 +121,38 @@ export function newEventDraft(): BoothEvent {
   };
 }
 
+export const DEMO_NAME = 'Cabine Mude!';
+
+export async function openDemoEvent(): Promise<string> {
+  const found = app.events.find((e) => e.demo);
+  if (found) {
+    await setActive(found.id);
+    return found.id;
+  }
+  const ev = newEventDraft();
+  ev.name = DEMO_NAME;
+  ev.demo = true;
+  ev.signature = true;
+  ev.hashtag = '';
+  ev.accent = '#FF5E1F';
+  ev.lead = { ...defaultLead(), mode: 'optional', email: false };
+  ev.maxCopies = 2;
+  const poses = ev.format === 'tirinha' ? 3 : 1;
+  const line = todayLine();
+  const out = await renderBuiltinFrame(ev.format, poses, ev.name, { style: 'roxo', line });
+  ev.frame = out.blob;
+  ev.frameName = 'Moldura pronta: Roxo Mude!';
+  ev.windows = out.windows;
+  ev.builtin = { style: 'roxo', line };
+  await saveEvent(ev);
+  await setActive(ev.id);
+  return ev.id;
+}
+
 export async function saveEvent(ev: BoothEvent) {
   const row = { ...$state.snapshot(ev), updatedAt: Date.now() } as BoothEvent;
   row.frame = ev.frame;
+  row.logo = ev.logo ?? null;
   await db.events.put(row);
   app.events = await db.events.orderBy('updatedAt').reverse().toArray();
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { app, go, setActive } from '../state.svelte';
+  import { app, go, openDemoEvent, setActive, toast } from '../state.svelte';
   import { countSessions } from '../core/db';
   import { FORMATS, formatSize } from '../core/formats';
   import { accentVars } from '../core/util';
@@ -19,6 +19,21 @@
     await setActive(id);
     go({ name: 'booth' });
   }
+
+  let demoBusy = $state(false);
+  async function demo() {
+    if (demoBusy) return;
+    demoBusy = true;
+    try {
+      await openDemoEvent();
+      go({ name: 'booth' });
+    } catch {
+      toast('Não foi possível montar o evento de demonstração.', 'error');
+    } finally {
+      demoBusy = false;
+    }
+  }
+  const hasDemo = $derived(app.events.some((e) => e.demo));
 
   const sorted = $derived(
     [...app.events].sort((a, b) => (a.id === app.activeId ? -1 : b.id === app.activeId ? 1 : b.updatedAt - a.updatedAt))
@@ -47,7 +62,7 @@
           <div class="empty-art paper"><i></i><i></i><i></i></div>
         </div>
         <h2 class="title-lg">Nenhum evento ainda</h2>
-        <p class="muted">Cada evento guarda a moldura, o formato e a cor da ativação. Depois é só tocar nele para abrir a câmera.</p>
+        <p class="muted">Cada evento guarda a moldura, o formato e a cor da ativação. Para mostrar a cabine a um cliente, abra a demonstração com a moldura e a assinatura da Mude!.</p>
       </div>
     {:else}
       <ul class="list">
@@ -76,6 +91,7 @@
                 <span class="mono muted">{formatSize(f)} / {ev.windows.length} {ev.windows.length === 1 ? 'pose' : 'poses'}</span>
                 <span class="foot">
                   {#if ev.id === app.activeId}<span class="chip">Em uso</span>{/if}
+                  {#if ev.demo}<span class="chip demo">Demonstração</span>{/if}
                   <span class="mono muted">{n} {n === 1 ? 'sessão' : 'sessões'}</span>
                 </span>
               </div>
@@ -90,6 +106,9 @@
   </div>
 
   <footer class="dock">
+    {#if !hasDemo}
+      <button class="btn btn-ghost demo-btn" disabled={demoBusy} onclick={demo}>Demonstração</button>
+    {/if}
     <button class="btn btn-accent new" onclick={() => go({ name: 'setup', id: null })}>
       <Icon name="plus" stroke={2} />
       Novo evento
@@ -248,11 +267,22 @@
     background: #e4e4e2;
   }
   .dock {
+    display: flex;
+    gap: 8px;
     padding: 16px 16px calc(var(--safe-bottom) + 16px);
     background: linear-gradient(transparent, var(--graphite) 32%);
   }
   .new {
-    width: 100%;
+    flex: 1;
     min-height: 56px;
+  }
+  .demo-btn {
+    min-height: 56px;
+    padding: 0 20px;
+  }
+  .chip.demo {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+    color: var(--text);
   }
 </style>

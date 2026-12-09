@@ -11,6 +11,7 @@ export interface TotemPrefs {
   idleSeconds: number;
   guestPrint: boolean;
   maxRetakes: number;
+  attractLive: boolean;
 }
 
 export const TOTEM_DEFAULTS: TotemPrefs = {
@@ -22,6 +23,7 @@ export const TOTEM_DEFAULTS: TotemPrefs = {
   idleSeconds: 40,
   guestPrint: true,
   maxRetakes: 2,
+  attractLive: true,
 };
 
 export async function loadTotemPrefs(): Promise<TotemPrefs> {

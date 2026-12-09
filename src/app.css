@@ -32,7 +32,8 @@
   --ink: #262626;
   --accent: #ff5e1f;
   --accent-rgb: 255, 94, 31;
-  --on-accent: #ffffff;
+  --on-accent: #17181c;
+  --on-accent-lg: #ffffff;
   --glass: inset 1px 6px 6px rgba(255, 255, 255, 0.2), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 
   --font: 'Host Grotesk Variable', system-ui, sans-serif;

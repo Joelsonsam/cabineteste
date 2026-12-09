@@ -53,6 +53,10 @@ export interface BoothEvent {
   liveFrame?: boolean;
   builtin?: BuiltinFrame | null;
   pairLayout?: PairLayout;
+  logo?: Blob | null;
+  hashtag?: string;
+  signature?: boolean;
+  demo?: boolean;
   createdAt: number;
   updatedAt: number;
 }

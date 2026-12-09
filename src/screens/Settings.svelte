@@ -46,10 +46,11 @@
   let guestPrint = $state(app.totem.guestPrint);
   let idleSeconds = $state(app.totem.idleSeconds);
   let maxRetakes = $state(app.totem.maxRetakes);
+  let attractLive = $state(app.totem.attractLive);
   let pin = $state(app.totem.pin);
   $effect(() => {
     if (!TOTEM) return;
-    const next = { cameraId: cameraId || null, resolution, rotation, mirror, guestPrint, idleSeconds, maxRetakes };
+    const next = { cameraId: cameraId || null, resolution, rotation, mirror, guestPrint, idleSeconds, maxRetakes, attractLive };
     const cur = app.totem;
     if (Object.entries(next).some(([k, v]) => cur[k as keyof TotemPrefs] !== v)) setTotemPrefs(next);
   });
@@ -125,6 +126,7 @@
           </div>
           <Toggle bind:checked={mirror} label="Espelhar a prévia" hint="O convidado se vê como num espelho; a foto sai sem espelho" />
           <Toggle bind:checked={guestPrint} label="Botão Imprimir para o convidado" />
+          <Toggle bind:checked={attractLive} label="Câmera ao vivo na tela inicial" hint="Quem passa se vê na moldura. Desligado, a câmera desliga após 3 min sem uso" />
           <div class="field">
             <span>Voltar à tela inicial após</span>
             <Segmented label="Inatividade" bind:value={idleSeconds} options={[{ value: 20, label: '20 s' }, { value: 40, label: '40 s' }, { value: 60, label: '60 s' }]} />
