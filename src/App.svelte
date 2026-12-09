@@ -81,6 +81,9 @@
   .root.lite :global(.screen) {
     bottom: 18vh;
   }
+  .root.lite :global(.topbar > .icon-btn[aria-label='Voltar']:first-child) {
+    display: none;
+  }
   .totem-back {
     position: fixed;
     left: 50%;

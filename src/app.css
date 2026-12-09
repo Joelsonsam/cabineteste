@@ -87,11 +87,23 @@ button {
 }
 
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: inherit;
   user-select: text;
   -webkit-user-select: text;
+}
+
+p {
+  line-height: 1.4;
+}
+
+.title,
+.title-xl,
+.title-lg,
+.title-md {
+  line-height: 1.15;
 }
 
 :focus-visible {

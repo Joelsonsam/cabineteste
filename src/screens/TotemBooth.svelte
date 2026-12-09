@@ -791,7 +791,7 @@
   {/if}
 
   <div class="foot">
-    {#if phase !== 'attract'}<p class="foot-main">{hashtag || ev.name}</p>{/if}
+    {#if phase !== 'attract' && (hashtag || !ev.demo)}<p class="foot-main">{hashtag || ev.name}</p>{/if}
     {#if signed}<p class="sign">Uma experiência <b>Mude!</b></p>{/if}
   </div>
 
@@ -814,6 +814,7 @@
           <p><span class="led" class:ok={opStatus.ok} class:bad={opStatus.ok === false}></span>{opStatus.text}</p>
           <p class="muted-line">{opSessions} {opSessions === 1 ? 'foto' : 'fotos'} neste evento{pending ? ' · 1 polaroid em espera' : ''}</p>
           {#if cameraError}<p class="muted-line">Câmera: {cameraError}</p>{/if}
+          {#if prefs.pin === '1234'}<p class="warn-line">O PIN ainda é o padrão 1234. Troque em Ajustes e diagnóstico.</p>{/if}
           {#if phase !== 'attract'}<p class="warn-line">Um convidado está no meio da foto. Galeria, eventos e ajustes levam ele de volta ao início.</p>{/if}
         </div>
         {#if pending}
@@ -1138,6 +1139,7 @@
     margin-left: 1em;
   }
   .big {
+    min-width: 5.5em;
     display: inline-flex;
     align-items: center;
     justify-content: center;
