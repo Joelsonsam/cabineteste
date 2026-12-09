@@ -112,6 +112,20 @@ export class Camera {
     for (let i = 0; i < 40 && (!video.videoWidth || !video.videoHeight); i++) await sleep(50);
   }
 
+  get live() {
+    return !!this.track && this.track.readyState === 'live';
+  }
+
+  async attach(video: HTMLVideoElement): Promise<boolean> {
+    if (!this.stream || !this.live) return false;
+    if (video.srcObject !== this.stream) video.srcObject = this.stream;
+    video.muted = true;
+    video.playsInline = true;
+    await video.play().catch(() => undefined);
+    await this.waitForSize(video);
+    return !!video.videoWidth;
+  }
+
   stop() {
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;

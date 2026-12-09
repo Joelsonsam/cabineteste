@@ -45,7 +45,6 @@
   let printState: StationJobState | 'idle' | 'espera' = $state('idle');
   let printAhead = $state(0);
   let pinOpen = $state(false);
-  let copiesOpen = $state(false);
   let copies = $state(1);
   const maxCopies = Math.max(1, ev.maxCopies ?? 1);
   const leadCfg = activeLeadConfig(ev.lead);
@@ -125,6 +124,41 @@
   );
   const countdownSeconds = Math.max(3, ev.countdown || 3);
 
+  const multi = shotWins.length > 1;
+  const miniUnits = twoPoses ? [[0], [1]] : [shotWins.map((_, i) => i)];
+  const [unitW, unitH] = spec.unitPx;
+  const slotStyle = (i: number) => {
+    const w = shotWins[i];
+    return `left:${(w.x / unitW) * 100}%;top:${(w.y / unitH) * 100}%;width:${(w.w / unitW) * 100}%;height:${(w.h / unitH) * 100}%`;
+  };
+  const showCopies = $derived(canPrint && maxCopies > 1 && layout !== 'juntar' && !printed);
+  const COOL_MS = 180000;
+
+  function paint(node: HTMLCanvasElement, bmp: ImageBitmap | null) {
+    const draw = (b: ImageBitmap | null) => {
+      if (!b) return;
+      node.width = 240;
+      node.height = Math.max(1, Math.round((240 * b.height) / b.width));
+      try {
+        node.getContext('2d')!.drawImage(b, 0, 0, node.width, node.height);
+      } catch {
+        return;
+      }
+    };
+    draw(bmp);
+    return { update: draw };
+  }
+
+  async function ensureCamera() {
+    cameraReady = false;
+    cameraError = null;
+    if (camera.live && (await camera.attach(video))) {
+      cameraReady = true;
+      return;
+    }
+    await startCamera();
+  }
+
   async function startCamera() {
     cameraReady = false;
     cameraError = null;
@@ -148,7 +182,7 @@
   let idleLeft = $state(0);
 
   function idleLimit() {
-    if (pinOpen || menuOpen || copiesOpen) return Infinity;
+    if (pinOpen || menuOpen) return Infinity;
     if (phase === 'live') return cameraError ? 30 : prefs.idleSeconds;
     if (phase === 'review') return prefs.idleSeconds;
     if (phase === 'lead') return prefs.idleSeconds + 40;
@@ -158,6 +192,7 @@
 
   function checkIdle() {
     if (pending && Date.now() - pending.at > 120000) flushPending();
+    if (phase === 'attract' && camera.live && Date.now() - phaseAt > COOL_MS) camera.stop();
     const left = idleLimit() - (Date.now() - lastTouch) / 1000;
     idleLeft = left <= 10 && left > 0 ? Math.ceil(left) : 0;
     if (left <= 0) toAttract();
@@ -214,7 +249,6 @@
   function toAttract() {
     token.cancelled = true;
     count = 0;
-    camera.stop();
     cameraReady = false;
     resetPhotos();
     retakes = 0;
@@ -222,7 +256,6 @@
     session = null;
     printed = false;
     printState = 'idle';
-    copiesOpen = false;
     copies = 1;
     lead = emptyLead();
     leadErrors = {};
@@ -245,7 +278,7 @@
   async function toCamera() {
     phase = 'live';
     await nextTick();
-    await startCamera();
+    await ensureCamera();
   }
 
   function submitLead(skip = false) {
@@ -306,7 +339,6 @@
       if (n < todo.length - 1) await sleep(700);
     }
     if (t.cancelled) return;
-    camera.stop();
     cameraReady = false;
     phase = 'review';
   }
@@ -317,7 +349,7 @@
     resetPhotos();
     phase = 'live';
     await nextTick();
-    await startCamera();
+    await ensureCamera();
   }
 
   const name = () => `${slug(ev.name)}-${fileStamp(new Date(session?.createdAt ?? Date.now()))}.jpg`;
@@ -428,17 +460,12 @@
       printPaired();
       return;
     }
-    if (maxCopies > 1) {
-      copies = 1;
-      copiesOpen = true;
-      return;
-    }
-    print(1);
+    if (!guardTap('print')) return;
+    print(showCopies ? copies : 1);
   }
 
   async function print(n: number) {
     if (!session || printed) return;
-    copiesOpen = false;
     printed = true;
     printState = 'enviando';
     try {
@@ -560,15 +587,32 @@
     </form>
   {:else if phase === 'live' || phase === 'countdown'}
     <div class="capture">
-      <div class="head">
-        {#if shotWins.length > 1}
-          <div class="bars">
-            {#each shotWins as _, i (i)}<i class:shot={!!photos[i]} class:now={phase === 'countdown' && i === current}></i>{/each}
-          </div>
-          <p>Pose {current + 1} de {shotWins.length}</p>
-        {:else}
-          <p>{firstName ? `${firstName}, ajuste-se no quadro` : 'Ajuste-se no quadro'}</p>
+      <div class="head" class:counting={phase === 'countdown'}>
+        {#if phase === 'countdown'}
+          <p class="look"><Icon name="up" size={32} stroke={2.6} />{count === 1 ? 'Sorria!' : 'Olhe para a câmera'}</p>
         {/if}
+        {#if multi}
+          <div class="minis" aria-hidden="true">
+            {#each miniUnits as unit, u (u)}
+              <div class="mini" style="width:{(4.6 * unitW) / unitH}em">
+                {#each unit as i (i)}
+                  <span class="slot" class:shot={!!photos[i]} class:now={i === current && !photos[i]} style={slotStyle(i)}>
+                    {#if photos[i]}<canvas use:paint={photos[i]}></canvas>{/if}
+                  </span>
+                {/each}
+              </div>
+            {/each}
+          </div>
+        {/if}
+        <div class="head-main">
+          {#if phase === 'countdown' && count > 0}
+            {#key count}<span class="count">{count}</span>{/key}
+          {:else if multi}
+            <p>Pose {current + 1} de {shotWins.length}</p>
+          {:else if phase === 'live'}
+            <p>{firstName ? `${firstName}, ajuste-se no quadro` : 'Ajuste-se no quadro'}</p>
+          {/if}
+        </div>
       </div>
       <div class="area" bind:clientWidth={areaW} bind:clientHeight={areaH}>
         <div class="stage" class:counting={phase === 'countdown'} class:overlay style="width:{stage.w}px;height:{stage.h}px">
@@ -582,9 +626,6 @@
           {:else if !cameraReady}
             <div class="msg"><span class="spinner"></span><p class="calm-line">Ligando a câmera…</p></div>
           {/if}
-          {#if phase === 'countdown' && count > 0}
-            {#key count}<div class="count">{count}</div>{/key}
-          {/if}
           {#key flashPulse}{#if flashPulse > 0}<div class="flash"></div>{/if}{/key}
         </div>
       </div>
@@ -594,8 +635,6 @@
           <button class="big accent grow" onclick={shoot} disabled={!cameraReady}>
             <Icon name="camera" size={40} />{shotWins.length > 1 ? 'Começar' : 'Tirar foto'}
           </button>
-        {:else}
-          <p class="smile">Sorria!</p>
         {/if}
       </div>
     </div>
@@ -637,10 +676,19 @@
       <div class="proof-wrap" bind:clientWidth={proofW} bind:clientHeight={proofH}>
         {#if doneUrl}<img class="final" src={doneUrl} alt="Sua foto" style={doneFit} />{/if}
       </div>
+      {#if showCopies}
+        <div class="copies-row">
+          <span class="cr-label">Cópias</span>
+          <button class="step" onclick={() => guardTap('copies') && (copies = Math.max(1, copies - 1))} disabled={copies <= 1} aria-label="Menos uma cópia"><Icon name="minus" size={30} stroke={2.4} /></button>
+          <span class="num" aria-live="polite">{copies}</span>
+          <button class="step" onclick={() => guardTap('copies') && (copies = Math.min(maxCopies, copies + 1))} disabled={copies >= maxCopies} aria-label="Mais uma cópia"><Icon name="plus" size={30} stroke={2.4} /></button>
+          <span class="cr-max">até {maxCopies}</span>
+        </div>
+      {/if}
       <div class="actions">
         {#if canPrint}
           <button class="big accent grow" onclick={askPrint} disabled={printed}>
-            {#if printBusy}<span class="spinner small"></span>Imprimindo{:else if printState === 'pronta'}<Icon name="check" size={40} />Enviada{:else}<Icon name="print" size={40} />{printState === 'erro' ? 'Tentar de novo' : 'Imprimir'}{/if}
+            {#if printBusy}<span class="spinner small"></span>Imprimindo{:else if printState === 'pronta'}<Icon name="check" size={40} />Enviada{:else}<Icon name="print" size={40} />{printState === 'erro' ? 'Tentar de novo' : showCopies && copies > 1 ? `Imprimir ${copies}` : 'Imprimir'}{/if}
           </button>
         {/if}
         <button class="big ghost" class:grow={!canPrint} onclick={leave}>Concluir</button>
@@ -649,22 +697,6 @@
   {/if}
 
   {#if phase !== 'attract'}<p class="foot">{ev.name}</p>{/if}
-
-  {#if copiesOpen}
-    <div class="menu-scrim" transition:fade={{ duration: 150 }}>
-      <div class="menu copies">
-        <p class="title">Quantas cópias?</p>
-        <div class="stepper">
-          <button class="step" onclick={() => guardTap('copies') && (copies = Math.max(1, copies - 1))} disabled={copies <= 1} aria-label="Menos uma">−</button>
-          <span class="num">{copies}</span>
-          <button class="step" onclick={() => guardTap('copies') && (copies = Math.min(maxCopies, copies + 1))} disabled={copies >= maxCopies} aria-label="Mais uma">+</button>
-        </div>
-        <p class="lead-sub">Até {maxCopies} por foto</p>
-        <button class="big accent" onclick={() => guardTap('print') && print(copies)}><Icon name="print" size={36} />Imprimir {copies} {copies === 1 ? 'cópia' : 'cópias'}</button>
-        <button class="big ghost" onclick={() => (copiesOpen = false)}>Voltar</button>
-      </div>
-    </div>
-  {/if}
 
   {#if idleLeft > 0 && phase !== 'countdown' && phase !== 'building' && phase !== 'attract'}
     <button class="idle-warn" transition:fade={{ duration: 150 }} onclick={touch}>
@@ -790,7 +822,7 @@
     left: 0;
     display: flex;
     flex-direction: column;
-    padding: 3vh 1.5em 0;
+    padding: 3vh 1.5em 22vh;
   }
   .foot {
     position: absolute;
@@ -807,34 +839,80 @@
     font-size: 1.1em;
   }
   .head {
+    flex: none;
     display: grid;
-    justify-items: center;
-    grid-gap: 0.75em;
-    gap: 0.75em;
+    grid-template-columns: 1fr auto 1fr;
+    grid-template-areas: 'mini main .';
+    align-items: center;
+    grid-column-gap: 1em;
+    column-gap: 1em;
     min-height: 3.5em;
     font-size: 1.25em;
   }
-  .bars {
-    display: grid;
-    grid-auto-flow: column;
-    grid-gap: 0.4em;
-    gap: 0.4em;
+  .head.counting {
+    grid-template-areas: 'look look look' 'mini main .';
+    grid-row-gap: 0.2em;
+    row-gap: 0.2em;
   }
-  .bars i {
-    width: 2.5em;
-    height: 0.35em;
-    border-radius: 0.2em;
-    background: rgba(255, 255, 255, 0.2);
+  .look {
+    grid-area: look;
+    justify-self: center;
+    display: inline-flex;
+    align-items: center;
+    color: var(--accent);
+    font-size: 1.3em;
+    font-weight: 500;
   }
-  .bars i.shot {
+  .look :global(svg) {
+    width: 1.2em;
+    height: 1.2em;
+    margin-right: 0.35em;
+  }
+  .head-main {
+    grid-area: main;
+    justify-self: center;
+    text-align: center;
+  }
+  .minis {
+    grid-area: mini;
+    justify-self: start;
+    display: flex;
+  }
+  .mini {
+    position: relative;
+    height: 4.6em;
     background: #f2f2f0;
+    border-radius: 0.15em;
+    box-shadow: 0 0.3em 0.8em rgba(0, 0, 0, 0.5);
   }
-  .bars i.now {
+  .mini + .mini {
+    margin-left: 0.5em;
+  }
+  .slot {
+    position: absolute;
+    overflow: hidden;
+    background: #3d3d3d;
+  }
+  .slot.now {
     background: var(--accent);
   }
+  .slot canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .count {
+    display: block;
+    font-size: 6.5em;
+    line-height: 0.95;
+    font-weight: 600;
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+    animation: pop 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+  }
   .area {
-    flex: none;
-    height: 54vh;
+    flex: 1 1 0;
+    min-height: 0;
     margin: 1.5vh 0 2.5vh;
     display: grid;
     place-items: center;
@@ -866,21 +944,6 @@
     padding: 2em;
     text-align: center;
   }
-  .count {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    display: grid;
-    place-items: center;
-    font-size: 16em;
-    line-height: 1;
-    font-weight: 500;
-    color: var(--accent);
-    text-shadow: 0 0.05em 0.2em rgba(0, 0, 0, 0.5);
-    animation: pop 0.45s ease-out;
-  }
   @keyframes pop {
     from { transform: scale(1.4); opacity: 0; }
     to { transform: scale(1); opacity: 1; }
@@ -899,6 +962,7 @@
     to { opacity: 0; }
   }
   .actions {
+    flex: none;
     display: flex;
     align-items: center;
     min-height: 5em;
@@ -937,12 +1001,6 @@
   }
   .grow {
     flex: 1;
-  }
-  .smile {
-    width: 100%;
-    text-align: center;
-    font-size: 2em;
-    font-weight: 500;
   }
   .title {
     text-align: center;
@@ -1030,8 +1088,8 @@
     font-size: 0.9em;
   }
   .proof-wrap {
-    flex: none;
-    height: 50vh;
+    flex: 1 1 0;
+    min-height: 0;
     margin: 2vh 0;
     display: flex;
     align-items: center;
@@ -1060,9 +1118,6 @@
   .final {
     display: block;
     box-shadow: 0 1em 2.5em rgba(0, 0, 0, 0.6);
-  }
-  .done .proof-wrap {
-    height: 54vh;
   }
   .filters {
     display: flex;
@@ -1242,32 +1297,42 @@
   .lead .actions {
     margin-bottom: 4vh;
   }
-  .copies {
-    justify-items: center;
-  }
-  .copies .big {
-    width: 100%;
-  }
-  .stepper {
+  .copies-row {
+    flex: none;
     display: flex;
     align-items: center;
-    gap: 1.4em;
+    justify-content: center;
+    margin-bottom: 2.5vh;
+    font-size: 1.25em;
+  }
+  .cr-label {
+    margin-right: 1em;
+    color: #c9c9c9;
+  }
+  .cr-max {
+    margin-left: 1em;
+    color: #8f8f8f;
+    font-size: 0.85em;
   }
   .step {
-    width: 3.6em;
-    height: 3.6em;
+    display: grid;
+    place-items: center;
+    width: 2.8em;
+    height: 2.8em;
     border-radius: 50%;
     box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.3);
-    font-size: 1.6em;
-    line-height: 1;
+  }
+  .step :global(svg) {
+    width: 1.1em;
+    height: 1.1em;
   }
   .step:disabled {
     opacity: 0.3;
   }
   .num {
-    min-width: 2ch;
+    min-width: 1.6em;
     text-align: center;
-    font-size: 4em;
+    font-size: 2em;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
