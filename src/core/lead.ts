@@ -1,12 +1,12 @@
-import type { Lead, LeadConfig } from './db';
+import { normalizeLead, type Lead, type LeadConfig } from './db';
 
 export type LeadErrors = Partial<Record<keyof Lead, string>>;
 
-export const emptyLead = (): Lead => ({ name: '', phone: '', email: '', company: '', consent: false });
+export const emptyLead = (): Lead => ({ name: '', phone: '', email: '', company: '', consent: false, marketing: false });
 
 export function activeLeadConfig(cfg: LeadConfig | undefined): LeadConfig | null {
   if (!cfg || cfg.mode === 'off') return null;
-  return cfg.name || cfg.phone || cfg.email || cfg.company ? cfg : null;
+  return cfg.name || cfg.phone || cfg.email || cfg.company ? normalizeLead(cfg) : null;
 }
 
 export function formatPhone(v: string) {
@@ -25,10 +25,17 @@ export function validateLead(cfg: LeadConfig, lead: Lead): LeadErrors {
   const errs: LeadErrors = {};
   const required = cfg.mode === 'required';
   if (cfg.name && (required || lead.name) && lead.name.trim().length < 2) errs.name = 'Digite seu nome';
-  if (cfg.phone && (required || lead.phone) && lead.phone.replace(/\D/g, '').length < 10) errs.phone = 'Telefone com DDD';
-  if (cfg.email && (required || lead.email) && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(lead.email.trim())) errs.email = 'E-mail incompleto';
+  if (cfg.phone && (required || lead.phone)) {
+    const n = lead.phone.replace(/\D/g, '').length;
+    if (n < 10) errs.phone = n <= 2 ? 'Digite o DDD e o número' : 'Faltam números. Confira o DDD e o número';
+  }
+  if (cfg.email && (required || lead.email)) {
+    const e = lead.email.trim();
+    if (!e.includes('@')) errs.email = 'Falta o @ no e-mail';
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e)) errs.email = 'Confira o final do e-mail, como @gmail.com';
+  }
   if (cfg.company && required && !lead.company.trim()) errs.company = 'Digite a empresa';
-  if (!lead.consent) errs.consent = 'Marque a autorização para continuar';
+  if (!lead.consent) errs.consent = 'Para seguir, marque a autorização de uso da foto';
   return errs;
 }
 
@@ -39,6 +46,7 @@ export function cleanLead(lead: Lead): Lead {
     email: lead.email.trim().toLowerCase(),
     company: lead.company.trim(),
     consent: true,
+    marketing: !!lead.marketing,
   };
 }
 

@@ -58,6 +58,7 @@
   const frameUrl = overlay ? frameSrc : null;
   const logoUrl = ev.logo ? URL.createObjectURL(ev.logo) : null;
   const hashtag = (ev.hashtag ?? '').trim();
+  const pickup = (ev.pickup ?? '').trim();
   const signed = !!(ev.signature || ev.demo);
   const deep = mixHex(ev.accent, '#121212', 0.74);
   const mirrorLive = prefs.attractLive && ev.windows.length === 1;
@@ -137,7 +138,7 @@
       : printState === 'espera'
       ? 'Sua foto entra na próxima impressão'
       : printState === 'pronta'
-      ? 'Retire sua foto na impressora'
+      ? `Retire sua foto ${pickup || 'na impressora'}`
       : printState === 'fila' && printAhead > 0
         ? `Na fila, ${printAhead} antes da sua`
         : printState === 'imprimindo'
@@ -652,6 +653,13 @@
           <span class="box"><Icon name="check" size={28} stroke={3} /></span>
           <span class="consent-text">{leadCfg.consent}{#if leadErrors.consent}<em>{leadErrors.consent}</em>{/if}</span>
         </label>
+        {#if leadCfg.marketing && (leadCfg.phone || leadCfg.email)}
+          <label class="consent">
+            <input type="checkbox" bind:checked={lead.marketing} />
+            <span class="box"><Icon name="check" size={28} stroke={3} /></span>
+            <span class="consent-text">{leadCfg.marketing} <span class="opt">Opcional</span></span>
+          </label>
+        {/if}
       </div>
       <TotemKeyboard mode={FIELD_MODE[field]} caps={(field === 'name' || field === 'company') && (!lead[field] || lead[field].endsWith(' '))} enterLabel={field === leadFields[leadFields.length - 1] ? 'Pronto' : 'Próximo'} onkey={typeKey} onback={eraseKey} onenter={nextField} />
       <div class="actions">
@@ -688,7 +696,7 @@
           {:else if multi}
             <p>Pose {current + 1} de {shotWins.length}</p>
           {:else if phase === 'live'}
-            <p>{firstName ? `${firstName}, ajuste-se no quadro` : 'Ajuste-se no quadro'}</p>
+            <p>{firstName ? `${firstName}, fique dentro ${frameUrl ? 'da moldura' : 'do quadro'}` : `Fique dentro ${frameUrl ? 'da moldura' : 'do quadro'}`}</p>
           {/if}
         </div>
       </div>
@@ -738,8 +746,8 @@
         {/each}
       </div>
       <div class="actions">
-        {#if retakes < prefs.maxRetakes}
-          <button class="big ghost" onclick={retake} disabled={phase === 'building'}><Icon name="retake" size={40} />Tirar de novo</button>
+        {#if prefs.maxRetakes > 0}
+          <button class="big ghost" onclick={retake} disabled={phase === 'building' || retakes >= prefs.maxRetakes}><Icon name="retake" size={40} />{retakes >= prefs.maxRetakes ? 'Sem novas fotos' : 'Tirar de novo'}</button>
         {/if}
         <button class="big accent grow" onclick={approve} disabled={phase === 'building'}>
           {#if phase === 'building'}<span class="spinner small"></span>Preparando{:else}<Icon name="check" size={40} stroke={2.4} />Ficou ótima{/if}
@@ -769,7 +777,7 @@
             {#if printBusy}<span class="spinner small"></span>Imprimindo{:else if printState === 'pronta'}<Icon name="check" size={40} />Enviada{:else}<Icon name="print" size={40} />{printState === 'erro' ? 'Tentar de novo' : showCopies && copies > 1 ? `Imprimir ${copies}` : 'Imprimir'}{/if}
           </button>
         {/if}
-        <button class="big ghost" class:grow={!canPrint} onclick={leave}>Concluir</button>
+        <button class="big ghost" class:grow={!canPrint} onclick={leave}>{canPrint && !printed && printState !== 'erro' ? 'Não imprimir' : 'Concluir'}</button>
       </div>
     </div>
   {/if}
@@ -1421,6 +1429,10 @@
     color: var(--t-danger-text);
     font-style: normal;
     font-size: 0.9em;
+  }
+  .consent .opt {
+    color: var(--t-faint);
+    white-space: nowrap;
   }
   .consent {
     position: relative;

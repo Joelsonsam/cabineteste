@@ -1,7 +1,7 @@
 <script lang="ts">
   import { slide } from 'svelte/transition';
   import { app, back, go, newEventDraft, saveEvent, setActive, toast, home } from '../state.svelte';
-  import { defaultLead, deleteEvent, type BoothEvent } from '../core/db';
+  import { defaultLead, deleteEvent, normalizeLead, type BoothEvent } from '../core/db';
   import { TOTEM } from '../target';
   import { BUILTIN_STYLES, renderBuiltinFrame, todayLine, type BuiltinStyle } from '../core/builtin-frames';
   import { FILTERS } from '../core/compose';
@@ -20,10 +20,11 @@
   const existing = app.events.find((e) => e.id === id);
   let ev: BoothEvent = $state(existing ? { ...existing, windows: existing.windows.map((w) => ({ ...w })) } : newEventDraft());
   const isNew = !existing;
-  if (!ev.lead) ev.lead = defaultLead();
+  ev.lead = normalizeLead(ev.lead ?? defaultLead());
   if (!ev.maxCopies) ev.maxCopies = 1;
   if (ev.signature === undefined) ev.signature = !!ev.demo;
   if (ev.hashtag === undefined) ev.hashtag = '';
+  if (ev.pickup === undefined) ev.pickup = '';
   if (ev.liveFrame === undefined) ev.liveFrame = true;
   if (TOTEM && ev.countdown < 3) ev.countdown = 3;
   if (!ev.pairLayout || (!TOTEM && (ev.pairLayout === 'duas-poses' || ev.pairLayout === 'juntar'))) ev.pairLayout = 'repetir';
@@ -411,14 +412,25 @@
               <Toggle bind:checked={ev.lead.company} label="Empresa" />
             </div>
             <label class="field" transition:slide={{ duration: 160 }}>
-              <span>Texto de autorização (LGPD)</span>
+              <span>Autorização de uso da foto (obrigatória)</span>
               <textarea class="input" rows="3" bind:value={ev.lead.consent}></textarea>
+            </label>
+            <label class="field" transition:slide={{ duration: 160 }}>
+              <span>Aceite de contato da marca (opcional para o convidado)</span>
+              <textarea class="input" rows="2" bind:value={ev.lead.marketing} placeholder="Deixe vazio para não perguntar"></textarea>
             </label>
           {/if}
         </div>
 
         <div class="group">
           <h2 class="title-lg">Impressão e prévia</h2>
+          {#if TOTEM}
+            <label class="field">
+              <span>Onde o convidado retira a foto</span>
+              <input class="input" bind:value={ev.pickup} placeholder="Ex.: no balcão à direita do totem" maxlength="48" enterkeyhint="done" />
+              <p class="muted small">Completa a frase "Retire sua foto ...". Vazio, fica "na impressora".</p>
+            </label>
+          {/if}
           <div class="field">
             <span>{TOTEM ? 'Cópias que o convidado pode pedir' : 'Máximo de cópias por foto'}</span>
             <Segmented label="Cópias" bind:value={ev.maxCopies} options={[{ value: 1, label: '1' }, { value: 2, label: 'Até 2' }, { value: 3, label: 'Até 3' }]} />

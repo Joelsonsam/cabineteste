@@ -505,6 +505,13 @@
           <span class="box" class:bad={leadErrors.consent}><Icon name="check" size={18} stroke={3} /></span>
           <span>{leadCfg.consent}{#if leadErrors.consent}<em>{leadErrors.consent}</em>{/if}</span>
         </label>
+        {#if leadCfg.marketing && (leadCfg.phone || leadCfg.email)}
+          <label class="consent">
+            <input type="checkbox" bind:checked={lead.marketing} />
+            <span class="box"><Icon name="check" size={18} stroke={3} /></span>
+            <span>{leadCfg.marketing} <span class="opt">Opcional</span></span>
+          </label>
+        {/if}
         <div class="lead-actions">
           {#if leadCfg.mode === 'optional'}
             <button type="button" class="btn btn-ghost" onclick={() => submitLead(true)}>Pular</button>
@@ -680,6 +687,10 @@
     color: var(--muted);
   }
   .lf em,
+  .consent .opt {
+    color: var(--muted);
+    white-space: nowrap;
+  }
   .consent em {
     display: block;
     color: var(--danger);

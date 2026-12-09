@@ -17,6 +17,7 @@ export interface LeadConfig {
   email: boolean;
   company: boolean;
   consent: string;
+  marketing?: string;
 }
 
 export interface Lead {
@@ -25,12 +26,23 @@ export interface Lead {
   email: string;
   company: string;
   consent: boolean;
+  marketing?: boolean;
 }
 
-export const DEFAULT_CONSENT = 'Autorizo o uso dos meus dados para contato e o uso da minha foto pela marca do evento, conforme a LGPD.';
+export const LEGACY_CONSENT = 'Autorizo o uso dos meus dados para contato e o uso da minha foto pela marca do evento, conforme a LGPD.';
+export const DEFAULT_CONSENT = 'Autorizo o uso da minha foto pela marca do evento, conforme a LGPD.';
+export const DEFAULT_MARKETING = 'Aceito receber contato e novidades da marca pelos dados acima.';
 
 export function defaultLead(): LeadConfig {
-  return { mode: 'off', name: true, phone: true, email: true, company: false, consent: DEFAULT_CONSENT };
+  return { mode: 'off', name: true, phone: true, email: true, company: false, consent: DEFAULT_CONSENT, marketing: DEFAULT_MARKETING };
+}
+
+export function normalizeLead(cfg: LeadConfig): LeadConfig {
+  return {
+    ...cfg,
+    consent: !cfg.consent || cfg.consent === LEGACY_CONSENT ? DEFAULT_CONSENT : cfg.consent,
+    marketing: cfg.marketing ?? DEFAULT_MARKETING,
+  };
 }
 
 export interface BoothEvent {
@@ -55,6 +67,7 @@ export interface BoothEvent {
   pairLayout?: PairLayout;
   logo?: Blob | null;
   hashtag?: string;
+  pickup?: string;
   signature?: boolean;
   demo?: boolean;
   createdAt: number;

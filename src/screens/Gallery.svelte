@@ -137,11 +137,11 @@
   async function exportLeads() {
     menu = false;
     const esc = (v: string) => `"${(v ?? '').replace(/"/g, '""')}"`;
-    const rows = [['Data', 'Hora', 'Nome', 'Telefone', 'E-mail', 'Empresa', 'Autorizou', 'Impressões', 'Arquivo']];
+    const rows = [['Data', 'Hora', 'Nome', 'Telefone', 'E-mail', 'Empresa', 'Autorizou a foto', 'Aceita contato', 'Impressões', 'Arquivo']];
     for (const s of [...leads].reverse()) {
       const d = new Date(s.createdAt);
       const l = s.lead!;
-      rows.push([d.toLocaleDateString('pt-BR'), d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), l.name, l.phone, l.email, l.company, l.consent ? 'Sim' : 'Não', String(s.prints), name(s)]);
+      rows.push([d.toLocaleDateString('pt-BR'), d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), l.name, l.phone, l.email, l.company, l.consent ? 'Sim' : 'Não', l.marketing ? 'Sim' : 'Não', String(s.prints), name(s)]);
     }
     const csv = '\ufeff' + rows.map((r) => r.map(esc).join(';')).join('\r\n');
     try {
